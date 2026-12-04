@@ -1,4 +1,5 @@
 import { unitMaterialAnswer } from './inventory/vehicleAnswer.js';
+import { currentLeaseOffers, speakLeaseOffer, startLeaseOffersRefresh } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -18,6 +19,7 @@ const LEAD_MODE = (process.env.LEAD_MODE || 'safe').toLowerCase(); // safe | liv
 const SAFE_LEAD_EMAIL = process.env.SAFE_LEAD_EMAIL || '';
 const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
+
 
 const app = express();
 app.use(helmet());
@@ -43,7 +45,7 @@ const DealerRef = { dealer_id: optStr, to: optStr, call_id: optStr };
 const SearchSchema = z.object({
   ...DealerRef,
   models: z.array(z.string().trim().min(1).max(100)).max(8).nullish().transform(v => v || []),
-  condition: optStr, year: optNum, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
+  condition: optStr, year: optNum, min_year: optNum, max_year: optNum, exact_identifier_only: optBool, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
   body_style: optStr, color: optStr, max_price: optNum, max_mileage: optNum, max_used_mileage: optNum, stock: optStr, vin: optStr, vehicle_interest_text: optStr,
 });
 const VehicleSchema = z.object({ ...DealerRef, stock: optStr, vin: optStr });
@@ -54,6 +56,7 @@ const LeadSchema = z.object({
   vehicle_trim: optStr, vehicle_condition: optStr, vehicle_color: optStr, vehicle_price: optNum,
   vehicle_interest_text: optStr,
   has_trade: optBool, trade_year: optNum, trade_make: optStr, trade_model: optStr, trade_description: optStr,
+  callback_only: optBool, callback_phone_evidence: optStr,
   timeframe: optStr, comments: optStr, consent_recorded: optBool,
   caller_stock: optStr, caller_price_quoted: optStr,
 });
@@ -94,6 +97,21 @@ app.post('/call/start', requireAuth, (req, res) => {
   });
 });
 
+// The dealer's published lease terms are separate from cached vehicle prices.
+app.post('/inventory/specials', requireAuth, (req, res) => {
+  const dealer = resolveDealer(req, res); if (!dealer) return;
+  if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
+    return res.json({ status: 'no_verified_terms', offer_spoken: '' });
+  }
+  const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) };
+  const current = currentLeaseOffers(dealer, query);
+  if (!current) return res.json({ status: 'unavailable', offer_spoken: '' });
+  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt };
+  if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', ...provenance });
+  const [offer] = current.offers;
+  return res.json({ status: 'verified', offer_spoken: speakLeaseOffer(offer), offer_stock: offer.stock, offer_expires: offer.expires, ...provenance });
+});
+
 // Read-only vehicle helper; deterministic material answers prevent cross-unit inference.
 app.post('/vehicle/answer', requireAuth, async (req, res) => {
   const { question, vehicle_facts: facts } = req.body || {};
@@ -127,10 +145,9 @@ app.post('/inventory/search', requireAuth, (req, res) => {
   }
   const models = requestedModels(q);
   if (models.length > 8) return res.status(400).json({ success: false, status: 'bad_request', message: 'At most 8 models may be searched together.' });
-  const stockHit = (q.stock || q.vin) ? findByStockOrVin(snap.vehicles, q) : null;
   // A caller identifying a specific unit still receives that unit, not a list.
   let payload;
-  if (models.length <= 1 || stockHit) {
+  if (q.exact_identifier_only || q.stock || q.vin || models.length <= 1) {
     payload = searchPayload(snap, { ...q, model: models[0] || '' });
   } else {
     const groups = models.map(model => ({ model, ...searchPayload(snap, { ...q, model }) }));
@@ -185,10 +202,13 @@ app.post('/inventory/search', requireAuth, (req, res) => {
 function searchPayload(snap, q) {
   const stockQueried = Boolean(q.stock || q.vin);
   const stockHit = stockQueried ? findByStockOrVin(snap.vehicles, q) : null;
-  let { matches, relaxed, notes = [] } = stockHit ? { matches: [stockHit], relaxed: false } : searchVehicles(snap.vehicles, { ...q, stock: '', vin: '' });
+  const exactOnly = q.exact_identifier_only || stockQueried;
+  let { matches, relaxed, notes = [] } = exactOnly
+    ? { matches: stockHit ? [stockHit] : [], relaxed: false }
+    : searchVehicles(snap.vehicles, { ...q, stock: '', vin: '' });
   let broadened = '';
   // Nothing matched: drop the narrowest preferences one at a time so the agent can offer the closest units.
-  if (!matches.length) {
+  if (!matches.length && !exactOnly) {
     for (const drop of [['trim'], ['trim', 'color'], ['trim', 'color', 'year'], ['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']]) {
       const q2 = { ...q }; for (const k of drop) q2[k] = k === 'year' || k === 'max_price' ? null : '';
       const r = searchVehicles(snap.vehicles, q2);
@@ -210,11 +230,19 @@ function searchPayload(snap, q) {
     ? `${groupSummary('New', newMatches)} ${groupSummary('Used', usedMatches)} These are listings, including any in-transit or in-production units, not confirmed on-lot availability.` : '';
   const modelPool = q.model ? searchVehicles(snap.vehicles, { condition: q.condition, make: q.make, model: q.model }).matches : matches;
   const f = facets(modelPool);
+  const first = top[0];
+  let opening = '';
+  if (first && !relaxed && normalizeCondition(q.condition) !== 'either' && clean(q.condition) !== 'either') {
+    const label = [first.year, first.make, first.model, first.trim].filter(Boolean).join(' ');
+    const color = first.exterior_color ? ' in ' + cleanInventoryText(first.exterior_color) : '';
+    const timing = first.in_production ? ' It is still in production.' : first.in_transit ? ' It is in transit to the dealership.' : '';
+    opening = (stockHit ? "I found that stock number. It's a " : "One match is a ") + label + color + '.' + timing + ' Would you like any details?';
+  }
   return {
     stock_queried: stockQueried, stock_found: Boolean(stockHit), stock_spoken: q.stock ? q.stock.toUpperCase().replace(/[^A-Z0-9]/g, '').split('').join(' ') : '',
     success: true, found: matches.length > 0, status: matches.length ? (relaxed ? 'partial_match' : 'match') : 'no_match', match_count: matches.length, exact_match_count: relaxed ? 0 : matches.length, alternative_count: relaxed ? matches.length : 0, broadened_note: broadened,
     condition_comparison_spoken: comparison, new_match_count: newMatches.length, used_match_count: usedMatches.length,
-    model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
+    inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
     no_match_spoken: matches.length ? '' : (modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
     available_trims: f.trims.join(', '), available_colors: f.colors.join(', '), available_years: f.years.join(', '),
@@ -235,11 +263,23 @@ app.post('/inventory/vehicle', requireAuth, async (req, res) => {
   res.json({ success: true, found: true, status: live.checked ? (live.listed ? 'listed' : 'not_listed') : 'cache_only', still_listed: live.checked ? String(live.listed) : 'unknown', ...flatVehicle(v, 'vehicle') });
 });
 
+const phoneWords = { zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9' };
+function phoneDigits(value) {
+  const parts = String(value || '').toLowerCase().match(/\d+|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g) || [];
+  return parts.map(part => phoneWords[part] ?? part).join('').replace(/^1(?=\d{10}$)/, '');
+}
+
 const sentLeads = new Map(); // call_id -> response (idempotency for webhook retries)
 
 app.post('/lead/submit', requireAuth, async (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   const b = LeadSchema.parse(req.body || {});
+  if (b.callback_only) {
+    const provided = phoneDigits(b.callback_phone_evidence);
+    if (!b.customer_name || provided.length !== 10 || provided !== phoneDigits(b.customer_phone)) {
+      return res.json({ success: false, lead_sent: false, status: 'callback_phone_unverified' });
+    }
+  }
   if (b.call_id && sentLeads.has(b.call_id)) return res.json({ ...sentLeads.get(b.call_id), duplicate: true });
   const phone = b.customer_phone || b.from;
   const status = salesStatus(dealer);
@@ -319,6 +359,8 @@ if (process.env.NODE_ENV !== 'test') {
   app.listen(PORT, () => {
     console.log(JSON.stringify({ event: 'listening', service: SERVICE, port: Number(PORT), lead_mode: LEAD_MODE, dealers: allDealers().map((d) => d.dealer_id) }));
     startScheduler();
+    const balise = findDealer({ dealer_id: 'balise-toyota-warwick' });
+    if (balise) startLeaseOffersRefresh(balise);
   });
 }
 export default app;
