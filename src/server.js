@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { unitMaterialAnswer } from './inventory/vehicleAnswer.js';
-import { currentLeaseOffers, matchingLeaseOffers, speakLeaseOffer } from './inventory/specials.js';
+import { currentLeaseOffers, speakLeaseOffer, startLeaseOffersRefresh } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -109,21 +109,18 @@ app.post('/call/start', requireAuth, (req, res) => {
 });
 
 // The dealer's published lease terms are separate from cached vehicle prices.
-app.post('/inventory/specials', requireAuth, async (req, res) => {
+app.post('/inventory/specials', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
     return res.json({ status: 'no_verified_terms', offer_spoken: '' });
   }
-  try {
-    const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) };
-    const offers = stageFixture
-      ? matchingLeaseOffers(stageFixture.offers, dealer, query)
-      : await currentLeaseOffers(dealer, query);
-    if (!offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '' });
-    return res.json({ status: 'verified', offer_spoken: (stageFixture ? 'Staging example only. ' : '') + speakLeaseOffer(offers[0]), offer_stock: offers[0].stock });
-  } catch {
-    return res.json({ status: 'unavailable', offer_spoken: '' });
-  }
+  const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) };
+  const current = currentLeaseOffers(dealer, query);
+  if (!current) return res.json({ status: 'unavailable', offer_spoken: '' });
+  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt };
+  if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', ...provenance });
+  const [offer] = current.offers;
+  return res.json({ status: 'verified', offer_spoken: speakLeaseOffer(offer), offer_stock: offer.stock, offer_expires: offer.expires, ...provenance });
 });
 
 // Read-only vehicle helper; deterministic material answers prevent cross-unit inference.
@@ -375,6 +372,8 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(JSON.stringify({ event: 'listening', service: SERVICE, port: Number(PORT), lead_mode: LEAD_MODE, dealers: allDealers().map((d) => d.dealer_id) }));
     if (stageFixture) loadSeed('balise-toyota-warwick', stageFixture.vehicles);
     else startScheduler();
+    const balise = findDealer({ dealer_id: 'balise-toyota-warwick' });
+    if (balise) startLeaseOffersRefresh(balise);
   });
 }
 export default app;
