@@ -32,9 +32,19 @@ export function parseLeaseOffers(html, today) {
   return offers;
 }
 
-export async function currentLeaseOffers(dealer, { model, stock } = {}) {
+function localDate(dealer) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: dealer.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+export function matchingLeaseOffers(offers, dealer, { model, stock } = {}) {
+  const today = localDate(dealer);
+  const key = model ? detectModel(model) : '';
+  return offers.filter(offer => offer.expires >= today && (!model || (key && offer.model === key)) && (!stock || offer.stock === stock.toUpperCase()));
+}
+
+export async function currentLeaseOffers(dealer, query) {
   const url = new URL('/newspecials.html', dealer.website);
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: dealer.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const today = localDate(dealer);
   let entry = cache.get(url.href);
   if (!entry || entry.today !== today || Date.now() - entry.fetchedAt > ttlMs) {
     const response = await fetch(url, { signal: AbortSignal.timeout(4500) });
@@ -43,8 +53,7 @@ export async function currentLeaseOffers(dealer, { model, stock } = {}) {
     entry = { today, fetchedAt: Date.now(), offers: parseLeaseOffers(html, today) };
     cache.set(url.href, entry);
   }
-  const key = model ? detectModel(model) : '';
-  return entry.offers.filter(offer => (!model || (key && offer.model === key)) && (!stock || offer.stock === stock.toUpperCase()));
+  return matchingLeaseOffers(entry.offers, dealer, query);
 }
 
 export function speakLeaseOffer(offer) {
