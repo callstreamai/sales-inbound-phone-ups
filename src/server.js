@@ -1,4 +1,5 @@
 import { unitMaterialAnswer } from './inventory/vehicleAnswer.js';
+import { currentLeaseOffers, speakLeaseOffer } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -18,11 +19,20 @@ const LEAD_MODE = (process.env.LEAD_MODE || 'safe').toLowerCase(); // safe | liv
 const SAFE_LEAD_EMAIL = process.env.SAFE_LEAD_EMAIL || '';
 const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
+const READ_ONLY_STAGE = process.env.BALISE_INVENTORY_READ_ONLY === 'true';
+const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer']);
+
 
 const app = express();
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan('tiny'));
+if (READ_ONLY_STAGE) {
+  app.use((req, res, next) => {
+    if (!STAGE_READ_PATHS.has(req.path)) return res.status(403).json({ success: false, lead_sent: false, status: 'staging_read_only' });
+    next();
+  });
+}
 
 function requireAuth(req, res, next) {
   if (!WEBHOOK_SECRET) return next();
@@ -59,7 +69,7 @@ const LeadSchema = z.object({
 });
 
 function resolveDealer(req, res) {
-  const d = findDealer({ dealer_id: clean(req.body?.dealer_id || req.query?.dealer_id), to: clean(req.body?.to || req.query?.to) });
+  const d = READ_ONLY_STAGE ? findDealer({ dealer_id: 'balise-toyota-warwick' }) : findDealer({ dealer_id: clean(req.body?.dealer_id || req.query?.dealer_id), to: clean(req.body?.to || req.query?.to) });
   if (!d) { res.status(404).json({ success: false, status: 'dealer_not_found', message: 'No dealer matches dealer_id or the dialed number.' }); return null; }
   return d;
 }
@@ -92,6 +102,21 @@ app.post('/call/start', requireAuth, (req, res) => {
     sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', service_phone: dealer.service_phone || '', parts_phone: dealer.parts_phone || '',
     ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: snap.refreshed_at || '',
   });
+});
+
+// The dealer's published lease terms are separate from cached vehicle prices.
+app.post('/inventory/specials', requireAuth, async (req, res) => {
+  const dealer = resolveDealer(req, res); if (!dealer) return;
+  if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
+    return res.json({ status: 'no_verified_terms', offer_spoken: '' });
+  }
+  try {
+    const offers = await currentLeaseOffers(dealer, { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) });
+    if (!offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '' });
+    return res.json({ status: 'verified', offer_spoken: speakLeaseOffer(offers[0]), offer_stock: offers[0].stock });
+  } catch {
+    return res.json({ status: 'unavailable', offer_spoken: '' });
+  }
 });
 
 // Read-only vehicle helper; deterministic material answers prevent cross-unit inference.
