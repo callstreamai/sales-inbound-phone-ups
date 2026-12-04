@@ -41,7 +41,7 @@ function bodyStyleMatch(vehicle, requested) {
   const body = norm(cleanInventoryText(vehicle.body));
   const model = norm(vehicle.model);
   const wanted = norm(requested);
-  const sedanAlias = /^(?:sedan|4\s*(?:dr|door)(?: (?:car|sedan))?|four door(?: (?:car|sedan))?)$/;
+  const sedanAlias = /^(?:sedan|4\s*(?:dr|door) (?:car|sedan)|four door (?:car|sedan))$/;
   if (!sedanAlias.test(wanted)) return textMatch(`${body} ${model}`, wanted);
   if (/\b(?:hatchback|liftback|wagon|coupe|convertible|sport utility|suv|truck)\b/.test(`${body} ${model}`)) return -1;
   return sedanAlias.test(body) ? 1 : -1;
