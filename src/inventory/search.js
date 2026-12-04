@@ -35,6 +35,18 @@ function textMatch(field, want) {
   return a.includes(b) || b.includes(a) ? 1 : -1;
 }
 
+// Dealer feeds commonly use "4dr Car" for a sedan. Explicit hatchback and
+// wagon evidence wins over that generic label. A bare model name is ambiguous.
+function bodyStyleMatch(vehicle, requested) {
+  const body = norm(cleanInventoryText(vehicle.body));
+  const model = norm(vehicle.model);
+  const wanted = norm(requested);
+  const sedanAlias = /^(?:sedan|4\s*(?:dr|door)(?: (?:car|sedan))?|four door(?: (?:car|sedan))?)$/;
+  if (!sedanAlias.test(wanted)) return textMatch(`${body} ${model}`, wanted);
+  if (/\b(?:hatchback|liftback|wagon|coupe|convertible|sport utility|suv|truck)\b/.test(`${body} ${model}`)) return -1;
+  return sedanAlias.test(body) ? 1 : -1;
+}
+
 // Known model names, longest first so "Corolla Cross" wins over "Corolla".
 const MODELS = ['grand highlander', 'corolla cross hybrid', 'corolla hatchback', 'corolla hybrid', 'corolla cross', 'land cruiser', 'rav4 prime', 'prius prime', 'gr corolla', 'gr supra', 'highlander', 'sequoia', 'tacoma', 'tundra', '4runner', 'corolla', 'camry', 'sienna', 'prius', 'crown', 'bz woodland', 'bz4x', 'bz', 'rav4', 'gr86', 'supra', 'venza', 'mirai', 'chr', 'avalon', 'yaris'];
 export function detectModel(text) {
@@ -113,6 +125,8 @@ export function searchVehicles(vehicles, q) {
     if (q.vin && v.vin === String(q.vin).toUpperCase()) score += 100;
     if (q.make) { const m = textMatch(v.make, q.make); if (m < 0) continue; score += m * 2; }
     if (q.model) { const m = modelMatch(v, q.model); if (m < 0) continue; score += m * 10; }
+    if (q.min_year && (!v.year || v.year < q.min_year)) continue;
+    if (q.max_year && (!v.year || v.year > q.max_year)) continue;
     if (q.year) { const y = Number(q.year); if (v.year === y) score += 6; else if (Math.abs(v.year - y) <= 1) { score += 1; notes.push('year_near'); } else continue; }
     if (q.trim) { const a = squash(spoken(v.trim)), b = squash(spoken(q.trim)); const m = a && b && (a === b || a.startsWith(b) || (b.length >= 6 && b.startsWith(a) && a.length >= 4)) ? 1 : -1; if (m > 0) score += 8; else notes.push('trim_miss'); }
     if (/^(electric|ev|fully electric|battery electric|bev)$/.test(norm(q.fuel_type))) {
@@ -120,7 +134,7 @@ export function searchVehicles(vehicles, q) {
       if (!/electric|\bbev\b|\bbz(?:4x)?\b/.test(hay) || /hybrid|plug|phev/.test(hay)) continue;
     }
     if (q.fuel_type) { const hay = norm(`${v.fuel} ${v.model} ${v.trim} ${v.engine}`); const isHybrid = /hybrid|plug|phev|electric|\bev\b|i force max/.test(hay); if (wantHybrid ? isHybrid : true) score += wantHybrid ? 6 : 0; else notes.push('fuel_miss'); }
-    if (q.body_style) { const m = textMatch(`${v.body} ${v.model}`, q.body_style); if (m > 0) score += 3; else if (m < 0) notes.push('body_miss'); }
+    if (q.body_style) { const m = bodyStyleMatch(v, q.body_style); if (m > 0) score += 3; else if (m < 0) notes.push('body_miss'); }
     if (q.color) { const m = colorMatches(v.exterior_color, q.color, v.make) ? 1 : -1; if (m > 0) score += 4; else notes.push('color_miss'); }
     if (q.max_price && !v.price) continue; // Unknown selling price cannot establish a budget match.
     if (q.max_price && v.price) { if (v.price <= Number(q.max_price)) score += 3; else if (v.price <= Number(q.max_price) * 1.08) { score -= 2; notes.push('slightly_over_budget'); } else continue; }
