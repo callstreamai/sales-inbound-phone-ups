@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { unitMaterialAnswer } from './inventory/vehicleAnswer.js';
-import { currentLeaseOffers, speakLeaseOffer } from './inventory/specials.js';
+import { currentLeaseOffers, matchingLeaseOffers, speakLeaseOffer } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -20,6 +21,7 @@ const SAFE_LEAD_EMAIL = process.env.SAFE_LEAD_EMAIL || '';
 const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
 const READ_ONLY_STAGE = process.env.BALISE_INVENTORY_READ_ONLY === 'true';
+const stageFixture = READ_ONLY_STAGE ? JSON.parse(readFileSync(new URL('../staging/balise-test-fixture.json', import.meta.url), 'utf8')) : null;
 const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer']);
 
 
@@ -88,6 +90,7 @@ const flatVehicle = (v, prefix) => (v ? {
 app.get('/', (_req, res) => res.json({ service: SERVICE, ok: true }));
 app.get('/health', (_req, res) => res.json({
   ok: true, service: SERVICE, lead_mode: LEAD_MODE, resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.LEAD_FROM_EMAIL),
+  inventory_source: stageFixture ? 'synthetic_staging_fixture' : 'dealer_cache', inventory_fixture_as_of: stageFixture?.inventoryAsOf || null,
   browserlessConfigured: Boolean(process.env.BROWSERLESS_API_KEY), dealers: allDealers().map((d) => d.dealer_id), inventory: cacheSummary(),
 }));
 
@@ -100,7 +103,7 @@ app.post('/call/start', requireAuth, (req, res) => {
   res.json({
     success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, brand: dealer.brand || '', dealer_address: dealer.address || '',
     sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', service_phone: dealer.service_phone || '', parts_phone: dealer.parts_phone || '',
-    ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: snap.refreshed_at || '',
+    ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: stageFixture ? '' : snap.refreshed_at || '',
   });
 });
 
@@ -111,9 +114,12 @@ app.post('/inventory/specials', requireAuth, async (req, res) => {
     return res.json({ status: 'no_verified_terms', offer_spoken: '' });
   }
   try {
-    const offers = await currentLeaseOffers(dealer, { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) });
+    const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) };
+    const offers = stageFixture
+      ? matchingLeaseOffers(stageFixture.offers, dealer, query)
+      : await currentLeaseOffers(dealer, query);
     if (!offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '' });
-    return res.json({ status: 'verified', offer_spoken: speakLeaseOffer(offers[0]), offer_stock: offers[0].stock });
+    return res.json({ status: 'verified', offer_spoken: (stageFixture ? 'Staging example only. ' : '') + speakLeaseOffer(offers[0]), offer_stock: offers[0].stock });
   } catch {
     return res.json({ status: 'unavailable', offer_spoken: '' });
   }
@@ -152,10 +158,9 @@ app.post('/inventory/search', requireAuth, (req, res) => {
   }
   const models = requestedModels(q);
   if (models.length > 8) return res.status(400).json({ success: false, status: 'bad_request', message: 'At most 8 models may be searched together.' });
-  const stockHit = (q.stock || q.vin) ? findByStockOrVin(snap.vehicles, q) : null;
   // A caller identifying a specific unit still receives that unit, not a list.
   let payload;
-  if (q.exact_identifier_only || models.length <= 1 || stockHit) {
+  if (q.exact_identifier_only || q.stock || q.vin || models.length <= 1) {
     payload = searchPayload(snap, { ...q, model: models[0] || '' });
   } else {
     const groups = models.map(model => ({ model, ...searchPayload(snap, { ...q, model }) }));
@@ -210,12 +215,13 @@ app.post('/inventory/search', requireAuth, (req, res) => {
 function searchPayload(snap, q) {
   const stockQueried = Boolean(q.stock || q.vin);
   const stockHit = stockQueried ? findByStockOrVin(snap.vehicles, q) : null;
-  let { matches, relaxed, notes = [] } = stockHit || q.exact_identifier_only
+  const exactOnly = q.exact_identifier_only || stockQueried;
+  let { matches, relaxed, notes = [] } = exactOnly
     ? { matches: stockHit ? [stockHit] : [], relaxed: false }
     : searchVehicles(snap.vehicles, { ...q, stock: '', vin: '' });
   let broadened = '';
   // Nothing matched: drop the narrowest preferences one at a time so the agent can offer the closest units.
-  if (!matches.length && !q.exact_identifier_only) {
+  if (!matches.length && !exactOnly) {
     for (const drop of [['trim'], ['trim', 'color'], ['trim', 'color', 'year'], ['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']]) {
       const q2 = { ...q }; for (const k of drop) q2[k] = k === 'year' || k === 'max_price' ? null : '';
       const r = searchVehicles(snap.vehicles, q2);
@@ -345,7 +351,8 @@ app.use((err, _req, res, _next) => {
 if (process.env.NODE_ENV !== 'test') {
   app.listen(PORT, () => {
     console.log(JSON.stringify({ event: 'listening', service: SERVICE, port: Number(PORT), lead_mode: LEAD_MODE, dealers: allDealers().map((d) => d.dealer_id) }));
-    startScheduler();
+    if (stageFixture) loadSeed('balise-toyota-warwick', stageFixture.vehicles);
+    else startScheduler();
   });
 }
 export default app;
