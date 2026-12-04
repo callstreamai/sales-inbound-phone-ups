@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { unitMaterialAnswer } from './inventory/vehicleAnswer.js';
 import { currentLeaseOffers, speakLeaseOffer, startLeaseOffersRefresh } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
@@ -20,21 +19,12 @@ const LEAD_MODE = (process.env.LEAD_MODE || 'safe').toLowerCase(); // safe | liv
 const SAFE_LEAD_EMAIL = process.env.SAFE_LEAD_EMAIL || '';
 const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
-const READ_ONLY_STAGE = process.env.BALISE_INVENTORY_READ_ONLY === 'true';
-const stageFixture = READ_ONLY_STAGE ? JSON.parse(readFileSync(new URL('../staging/balise-test-fixture.json', import.meta.url), 'utf8')) : null;
-const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer', '/lead/submit']);
 
 
 const app = express();
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan('tiny'));
-if (READ_ONLY_STAGE) {
-  app.use((req, res, next) => {
-    if (!STAGE_READ_PATHS.has(req.path)) return res.status(403).json({ success: false, lead_sent: false, status: 'staging_read_only' });
-    next();
-  });
-}
 
 function requireAuth(req, res, next) {
   if (!WEBHOOK_SECRET) return next();
@@ -72,7 +62,7 @@ const LeadSchema = z.object({
 });
 
 function resolveDealer(req, res) {
-  const d = READ_ONLY_STAGE ? findDealer({ dealer_id: 'balise-toyota-warwick' }) : findDealer({ dealer_id: clean(req.body?.dealer_id || req.query?.dealer_id), to: clean(req.body?.to || req.query?.to) });
+  const d = findDealer({ dealer_id: clean(req.body?.dealer_id || req.query?.dealer_id), to: clean(req.body?.to || req.query?.to) });
   if (!d) { res.status(404).json({ success: false, status: 'dealer_not_found', message: 'No dealer matches dealer_id or the dialed number.' }); return null; }
   return d;
 }
@@ -91,7 +81,6 @@ const flatVehicle = (v, prefix) => (v ? {
 app.get('/', (_req, res) => res.json({ service: SERVICE, ok: true }));
 app.get('/health', (_req, res) => res.json({
   ok: true, service: SERVICE, lead_mode: LEAD_MODE, resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.LEAD_FROM_EMAIL),
-  inventory_source: stageFixture ? 'synthetic_staging_fixture' : 'dealer_cache', inventory_fixture_as_of: stageFixture?.inventoryAsOf || null,
   browserlessConfigured: Boolean(process.env.BROWSERLESS_API_KEY), dealers: allDealers().map((d) => d.dealer_id), inventory: cacheSummary(),
 }));
 
@@ -104,7 +93,7 @@ app.post('/call/start', requireAuth, (req, res) => {
   res.json({
     success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, brand: dealer.brand || '', dealer_address: dealer.address || '',
     sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', service_phone: dealer.service_phone || '', parts_phone: dealer.parts_phone || '',
-    ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: stageFixture ? '' : snap.refreshed_at || '',
+    ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: snap.refreshed_at || '',
   });
 });
 
@@ -291,7 +280,6 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
       return res.json({ success: false, lead_sent: false, status: 'callback_phone_unverified' });
     }
   }
-  if (READ_ONLY_STAGE) return res.status(403).json({ success: false, lead_sent: false, status: 'staging_read_only' });
   if (b.call_id && sentLeads.has(b.call_id)) return res.json({ ...sentLeads.get(b.call_id), duplicate: true });
   const phone = b.customer_phone || b.from;
   const status = salesStatus(dealer);
@@ -370,8 +358,7 @@ app.use((err, _req, res, _next) => {
 if (process.env.NODE_ENV !== 'test') {
   app.listen(PORT, () => {
     console.log(JSON.stringify({ event: 'listening', service: SERVICE, port: Number(PORT), lead_mode: LEAD_MODE, dealers: allDealers().map((d) => d.dealer_id) }));
-    if (stageFixture) loadSeed('balise-toyota-warwick', stageFixture.vehicles);
-    else startScheduler();
+    startScheduler();
     const balise = findDealer({ dealer_id: 'balise-toyota-warwick' });
     if (balise) startLeaseOffersRefresh(balise);
   });
