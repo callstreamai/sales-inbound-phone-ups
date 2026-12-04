@@ -135,6 +135,7 @@ test('sedan search recognizes dealer four-door labels without treating hatchback
     { stock: 'CAMRY', model: 'Camry', body: '4 Door Car', price: 22000, year: 2022 },
     { stock: 'HATCH', model: 'Corolla Hatchback', body: '4dr Car', price: 19000, year: 2020 },
     { stock: 'PRIUS', model: 'Prius c', body: 'Hatchback', price: 13000, year: 2020 },
+    { stock: 'TRUCK', model: 'Frontier', body: '4dr', price: 17000, year: 2021 },
     { stock: 'UNKNOWN', model: 'Corolla', body: '', price: 17000, year: 2021 },
     { stock: 'NEW', model: 'Camry', body: 'Sedan', price: 26000, year: 2024 },
   ].map(unit => ({ condition: 'used', make: 'Toyota', ...unit }));
