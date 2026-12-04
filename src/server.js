@@ -243,11 +243,19 @@ function searchPayload(snap, q) {
     ? `${groupSummary('New', newMatches)} ${groupSummary('Used', usedMatches)} These are listings, including any in-transit or in-production units, not confirmed on-lot availability.` : '';
   const modelPool = q.model ? searchVehicles(snap.vehicles, { condition: q.condition, make: q.make, model: q.model }).matches : matches;
   const f = facets(modelPool);
+  const first = top[0];
+  let opening = '';
+  if (first && !relaxed && normalizeCondition(q.condition) !== 'either' && clean(q.condition) !== 'either') {
+    const label = [first.year, first.make, first.model, first.trim].filter(Boolean).join(' ');
+    const color = first.exterior_color ? ' in ' + cleanInventoryText(first.exterior_color) : '';
+    const timing = first.in_production ? ' It is still in production.' : first.in_transit ? ' It is in transit to the dealership.' : '';
+    opening = (stockHit ? "I found that stock number. It's a " : "One match is a ") + label + color + '.' + timing + ' Would you like any details?';
+  }
   return {
     stock_queried: stockQueried, stock_found: Boolean(stockHit), stock_spoken: q.stock ? q.stock.toUpperCase().replace(/[^A-Z0-9]/g, '').split('').join(' ') : '',
     success: true, found: matches.length > 0, status: matches.length ? (relaxed ? 'partial_match' : 'match') : 'no_match', match_count: matches.length, exact_match_count: relaxed ? 0 : matches.length, alternative_count: relaxed ? matches.length : 0, broadened_note: broadened,
     condition_comparison_spoken: comparison, new_match_count: newMatches.length, used_match_count: usedMatches.length,
-    model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
+    inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
     no_match_spoken: matches.length ? '' : (modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
     available_trims: f.trims.join(', '), available_colors: f.colors.join(', '), available_years: f.years.join(', '),
