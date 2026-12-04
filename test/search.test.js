@@ -128,3 +128,20 @@ test('used-only mileage ceiling retains new listings and excludes unknown used m
   const r = searchVehicles(vehicles, { model: 'RAV4', condition: 'both', max_used_mileage: 30000 });
   assert.deepEqual(r.matches.map(v => v.stock), ['3', '2', '1']);
 });
+
+test('sedan search recognizes dealer four-door labels without treating hatchbacks as sedans', () => {
+  const units = [
+    { stock: 'COROLLA', model: 'Corolla', body: '4dr Car', price: 18000, year: 2019 },
+    { stock: 'CAMRY', model: 'Camry', body: '4 Door Car', price: 22000, year: 2022 },
+    { stock: 'HATCH', model: 'Corolla Hatchback', body: '4dr Car', price: 19000, year: 2020 },
+    { stock: 'PRIUS', model: 'Prius c', body: 'Hatchback', price: 13000, year: 2020 },
+    { stock: 'UNKNOWN', model: 'Corolla', body: '', price: 17000, year: 2021 },
+    { stock: 'NEW', model: 'Camry', body: 'Sedan', price: 26000, year: 2024 },
+  ].map(unit => ({ condition: 'used', make: 'Toyota', ...unit }));
+  const query = { condition: 'used', body_style: 'sedan', max_price: 25000 };
+  const results = searchVehicles(units, query);
+  assert.equal(results.relaxed, false);
+  assert.deepEqual(results.matches.map(unit => unit.stock), ['COROLLA', 'CAMRY']);
+  const withinYears = searchVehicles(units, { ...query, min_year: 2020, max_year: 2022 });
+  assert.deepEqual(withinYears.matches.map(unit => unit.stock), ['CAMRY']);
+});
