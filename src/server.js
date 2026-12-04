@@ -22,7 +22,7 @@ const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
 const READ_ONLY_STAGE = process.env.BALISE_INVENTORY_READ_ONLY === 'true';
 const stageFixture = READ_ONLY_STAGE ? JSON.parse(readFileSync(new URL('../staging/balise-test-fixture.json', import.meta.url), 'utf8')) : null;
-const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer']);
+const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer', '/lead/submit']);
 
 
 const app = express();
@@ -66,6 +66,7 @@ const LeadSchema = z.object({
   vehicle_trim: optStr, vehicle_condition: optStr, vehicle_color: optStr, vehicle_price: optNum,
   vehicle_interest_text: optStr,
   has_trade: optBool, trade_year: optNum, trade_make: optStr, trade_model: optStr, trade_description: optStr,
+  callback_only: optBool, callback_phone_evidence: optStr,
   timeframe: optStr, comments: optStr, consent_recorded: optBool,
   caller_stock: optStr, caller_price_quoted: optStr,
 });
@@ -276,11 +277,24 @@ app.post('/inventory/vehicle', requireAuth, async (req, res) => {
   res.json({ success: true, found: true, status: live.checked ? (live.listed ? 'listed' : 'not_listed') : 'cache_only', still_listed: live.checked ? String(live.listed) : 'unknown', ...flatVehicle(v, 'vehicle') });
 });
 
+const phoneWords = { zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9' };
+function phoneDigits(value) {
+  const parts = String(value || '').toLowerCase().match(/\d+|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g) || [];
+  return parts.map(part => phoneWords[part] ?? part).join('').replace(/^1(?=\d{10}$)/, '');
+}
+
 const sentLeads = new Map(); // call_id -> response (idempotency for webhook retries)
 
 app.post('/lead/submit', requireAuth, async (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   const b = LeadSchema.parse(req.body || {});
+  if (b.callback_only) {
+    const provided = phoneDigits(b.callback_phone_evidence);
+    if (!b.customer_name || provided.length !== 10 || provided !== phoneDigits(b.customer_phone)) {
+      return res.json({ success: false, lead_sent: false, status: 'callback_phone_unverified' });
+    }
+  }
+  if (READ_ONLY_STAGE) return res.status(403).json({ success: false, lead_sent: false, status: 'staging_read_only' });
   if (b.call_id && sentLeads.has(b.call_id)) return res.json({ ...sentLeads.get(b.call_id), duplicate: true });
   const phone = b.customer_phone || b.from;
   const status = salesStatus(dealer);
