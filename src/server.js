@@ -43,7 +43,7 @@ const DealerRef = { dealer_id: optStr, to: optStr, call_id: optStr };
 const SearchSchema = z.object({
   ...DealerRef,
   models: z.array(z.string().trim().min(1).max(100)).max(8).nullish().transform(v => v || []),
-  condition: optStr, year: optNum, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
+  condition: optStr, year: optNum, min_year: optNum, max_year: optNum, exact_identifier_only: optBool, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
   body_style: optStr, color: optStr, max_price: optNum, max_mileage: optNum, max_used_mileage: optNum, stock: optStr, vin: optStr, vehicle_interest_text: optStr,
 });
 const VehicleSchema = z.object({ ...DealerRef, stock: optStr, vin: optStr });
@@ -130,7 +130,7 @@ app.post('/inventory/search', requireAuth, (req, res) => {
   const stockHit = (q.stock || q.vin) ? findByStockOrVin(snap.vehicles, q) : null;
   // A caller identifying a specific unit still receives that unit, not a list.
   let payload;
-  if (models.length <= 1 || stockHit) {
+  if (q.exact_identifier_only || models.length <= 1 || stockHit) {
     payload = searchPayload(snap, { ...q, model: models[0] || '' });
   } else {
     const groups = models.map(model => ({ model, ...searchPayload(snap, { ...q, model }) }));
@@ -185,10 +185,12 @@ app.post('/inventory/search', requireAuth, (req, res) => {
 function searchPayload(snap, q) {
   const stockQueried = Boolean(q.stock || q.vin);
   const stockHit = stockQueried ? findByStockOrVin(snap.vehicles, q) : null;
-  let { matches, relaxed, notes = [] } = stockHit ? { matches: [stockHit], relaxed: false } : searchVehicles(snap.vehicles, { ...q, stock: '', vin: '' });
+  let { matches, relaxed, notes = [] } = stockHit || q.exact_identifier_only
+    ? { matches: stockHit ? [stockHit] : [], relaxed: false }
+    : searchVehicles(snap.vehicles, { ...q, stock: '', vin: '' });
   let broadened = '';
   // Nothing matched: drop the narrowest preferences one at a time so the agent can offer the closest units.
-  if (!matches.length) {
+  if (!matches.length && !q.exact_identifier_only) {
     for (const drop of [['trim'], ['trim', 'color'], ['trim', 'color', 'year'], ['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']]) {
       const q2 = { ...q }; for (const k of drop) q2[k] = k === 'year' || k === 'max_price' ? null : '';
       const r = searchVehicles(snap.vehicles, q2);
