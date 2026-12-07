@@ -1,5 +1,5 @@
 import { exactListingSeatMaterial, unitMaterialAnswer } from './inventory/vehicleAnswer.js';
-import { currentLeaseOffers, speakLeaseOffer, startLeaseOffersRefresh } from './inventory/specials.js';
+import { currentLeaseOffers, speakLeaseOffers, startLeaseOffersRefresh, withinMonthlyLeaseBudget } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -41,11 +41,19 @@ const optStr = z.any().transform(clean);
 const optNum = z.any().transform((v) => { const s = clean(v).replace(/[^0-9.]/g, ''); return s ? Number(s) : null; });
 const optBool = z.any().transform((v) => (typeof v === 'boolean' ? v : /^(true|yes|y|1)$/i.test(clean(v))));
 
+const COROLLA_VARIANTS = new Set(['corolla', 'corolla hybrid', 'corolla hatchback', 'corolla cross', 'corolla cross hybrid', 'gr corolla']);
+
+function selectedCorollaVariant(value) {
+  const model = clean(value).toLowerCase();
+  return COROLLA_VARIANTS.has(model) ? model : '';
+}
+
 const DealerRef = { dealer_id: optStr, to: optStr, call_id: optStr };
 const SearchSchema = z.object({
   ...DealerRef,
   models: z.array(z.string().trim().min(1).max(100)).max(8).nullish().transform(v => v || []),
   condition: optStr, year: optNum, min_year: optNum, max_year: optNum, exact_identifier_only: optBool, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
+  hard_limits: optBool, under_price: optBool, under_mileage: optBool, under_used_mileage: optBool,
   body_style: optStr, color: optStr, max_price: optNum, max_mileage: optNum, max_used_mileage: optNum, stock: optStr, vin: optStr, vehicle_interest_text: optStr,
 });
 const VehicleSchema = z.object({ ...DealerRef, stock: optStr, vin: optStr });
@@ -91,7 +99,7 @@ app.post('/call/start', requireAuth, (req, res) => {
   const counts = { new: 0, used: 0 };
   for (const v of snap.vehicles) counts[v.condition === 'new' ? 'new' : 'used']++;
   res.json({
-    success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, brand: dealer.brand || '', dealer_address: dealer.address || '',
+    success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, caller_ani_last4: callerAni(req.body?.from).slice(-4), brand: dealer.brand || '', dealer_address: dealer.address || '',
     sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', service_phone: dealer.service_phone || '', parts_phone: dealer.parts_phone || '',
     ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: snap.refreshed_at || '',
   });
@@ -103,13 +111,29 @@ app.post('/inventory/specials', requireAuth, (req, res) => {
   if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
     return res.json({ status: 'no_verified_terms', offer_spoken: '' });
   }
-  const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) };
+  const variant = selectedCorollaVariant(req.body?.corolla_variant);
+  if (!variant && !clean(req.body?.stock) && optBool.parse(req.body?.corolla_variant_needed)) {
+    return res.json({ status: 'clarify_corolla', offer_spoken: '' });
+  }
+  const query = { model: variant || clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20),
+    exactModel: optBool.parse(req.body?.exact_model) };
+  const monthlyMax = optNum.parse(req.body?.max_monthly);
+  const exclusive = optBool.parse(req.body?.under_monthly);
   const current = currentLeaseOffers(dealer, query);
   if (!current) return res.json({ status: 'unavailable', offer_spoken: '' });
-  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt };
+  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt, offer_model_match_count: current.offers.length };
   if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', ...provenance });
-  const [offer] = current.offers;
-  return res.json({ status: 'verified', offer_spoken: speakLeaseOffer(offer), offer_stock: offer.stock, offer_expires: offer.expires, ...provenance });
+  const matching = withinMonthlyLeaseBudget(current.offers, monthlyMax, exclusive);
+  if (!matching.length) {
+    return res.json({ status: 'no_budget_match', offer_spoken: '', offer_count: 0, offer_max_monthly: monthlyMax, ...provenance });
+  }
+  // Keep ordinary lookup behavior for unrelated models. A Highlander-family or
+  // budget-filtered query can present more than one verified match.
+  const family = matching.some(offer => offer.model === 'highlander') && matching.some(offer => offer.model === 'grand highlander');
+  const selected = (family || monthlyMax) ? matching.slice(0, 3) : matching.slice(0, 1);
+  return res.json({ status: 'verified', offer_spoken: speakLeaseOffers(selected), offer_stock: selected[0].stock,
+    offer_expires: selected[0].expires, offer_count: matching.length, offer_max_monthly: monthlyMax,
+    offer_titles: selected.map(offer => offer.title), ...provenance });
 });
 
 // Read-only vehicle helper; deterministic material answers prevent cross-unit inference.
@@ -151,6 +175,13 @@ app.post('/vehicle/answer', requireAuth, async (req, res) => {
 app.post('/inventory/search', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   const q = SearchSchema.parse(req.body || {});
+  const variant = selectedCorollaVariant(req.body?.corolla_variant);
+  if (!q.stock && !q.vin) {
+    if (!variant && optBool.parse(req.body?.corolla_variant_needed)) {
+      return res.json({ success: true, found: false, status: 'clarify_corolla', match_count: 0, results_spoken: '' });
+    }
+    if (variant) q.model = variant;
+  }
   const snap = getSnapshot(dealer.dealer_id);
   if (!snap.vehicles.length) {
     return res.json({ success: false, found: false, status: 'inventory_unavailable', match_count: 0, results_spoken: '', message: 'Inventory has not loaded for this dealer.' });
@@ -221,7 +252,9 @@ function searchPayload(snap, q) {
   let broadened = '';
   // Nothing matched: drop the narrowest preferences one at a time so the agent can offer the closest units.
   if (!matches.length && !exactOnly) {
-    for (const drop of [['trim'], ['trim', 'color'], ['trim', 'color', 'year'], ['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']]) {
+    const relaxations = [['trim'], ['trim', 'color'], ['trim', 'color', 'year']];
+    if (!q.hard_limits) relaxations.push(['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']);
+    for (const drop of relaxations) {
       const q2 = { ...q }; for (const k of drop) q2[k] = k === 'year' || k === 'max_price' ? null : '';
       const r = searchVehicles(snap.vehicles, q2);
       if (r.matches.length) { matches = r.matches; notes = r.notes; relaxed = true; broadened = `Nothing matched exactly; closest units shown after ignoring ${drop.join(', ')}.`; break; }
@@ -254,6 +287,7 @@ function searchPayload(snap, q) {
     stock_queried: stockQueried, stock_found: Boolean(stockHit), stock_spoken: q.stock ? q.stock.toUpperCase().replace(/[^A-Z0-9]/g, '').split('').join(' ') : '',
     success: true, found: matches.length > 0, status: matches.length ? (relaxed ? 'partial_match' : 'match') : 'no_match', match_count: matches.length, exact_match_count: relaxed ? 0 : matches.length, alternative_count: relaxed ? matches.length : 0, broadened_note: broadened,
     condition_comparison_spoken: comparison, new_match_count: newMatches.length, used_match_count: usedMatches.length,
+    color_callback_eligible: q.condition === 'new' && Boolean(q.color) && relaxed && !broadened && notes.some(n => n.length === 1 && n[0] === 'color_miss'),
     inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
     no_match_spoken: matches.length ? '' : (modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
@@ -280,6 +314,22 @@ function phoneDigits(value) {
   const parts = String(value || '').toLowerCase().match(/\d+|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g) || [];
   return parts.map(part => phoneWords[part] ?? part).join('').replace(/^1(?=\d{10}$)/, '');
 }
+
+function callerAni(value) {
+  if (typeof value !== 'string' || !/^[+\d\s().-]+$/.test(value)) return '';
+  const number = phoneDigits(value);
+  return number.length === 10 ? number : '';
+}
+
+app.post('/lead/callback-contact', requireAuth, async (req, res) => {
+  const number = callerAni(req.body?.from);
+  const reply = clean(req.body?.confirmation);
+  const affirmative = /^(?:(?:uh|um|oh)[,.]?\s+)*(?:yes\b|yeah\b|yep\b|sure\b|correct\b|okay\b|ok\b|that(?:’|')s (?:fine|right|correct|the best number)\b|(?:you can )?(?:use|call) (?:that|this|me at that) number\b)/i.test(reply);
+  if (!number || !affirmative || /\b(?:no|not|don.t|different|wrong|instead|another|but|except|actually|rather)\b/i.test(reply) || /\d{3}/.test(reply)) {
+    return res.json({ status: 'callback_ani_unverified', validated_callback_phone: '' });
+  }
+  return res.json({ status: 'callback_ani_verified', validated_callback_phone: number });
+});
 
 const sentLeads = new Map(); // call_id -> response (idempotency for webhook retries)
 
