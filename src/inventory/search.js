@@ -137,9 +137,10 @@ export function searchVehicles(vehicles, q) {
     if (q.body_style) { const m = bodyStyleMatch(v, q.body_style); if (m > 0) score += 3; else if (m < 0) notes.push('body_miss'); }
     if (q.color) { const m = colorMatches(v.exterior_color, q.color, v.make) ? 1 : -1; if (m > 0) score += 4; else notes.push('color_miss'); }
     if (q.max_price && !v.price) continue; // Unknown selling price cannot establish a budget match.
-    if (q.max_price && v.price) { if (v.price <= Number(q.max_price)) score += 3; else if (v.price <= Number(q.max_price) * 1.08) { score -= 2; notes.push('slightly_over_budget'); } else continue; }
+    if (q.max_price && v.price) { if (q.under_price ? v.price < Number(q.max_price) : v.price <= Number(q.max_price)) score += 3; else if (!q.hard_limits && v.price <= Number(q.max_price) * 1.08) { score -= 2; notes.push('slightly_over_budget'); } else continue; }
     const mileageLimit = q.max_mileage || (v.condition !== 'new' && q.max_used_mileage);
-    if (mileageLimit && (v.mileage == null || v.mileage > Number(mileageLimit))) continue;
+    const strictMileage = q.max_mileage ? q.under_mileage : q.under_used_mileage;
+    if (mileageLimit && (v.mileage == null || v.mileage > Number(mileageLimit) || (strictMileage && v.mileage === Number(mileageLimit)))) continue;
     if (v.in_transit) score -= 1;
     scored.push({ v, score, notes });
   }
