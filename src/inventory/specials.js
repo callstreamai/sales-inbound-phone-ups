@@ -1,3 +1,4 @@
+import { loadDealerPage } from '../adapters/browserlessPage.js';
 import { cleanInventoryText } from './text.js';
 import { detectModel } from './search.js';
 
@@ -44,34 +45,7 @@ export function matchingLeaseOffers(offers, dealer, { model, stock } = {}) {
 }
 
 async function loadLeasePage(dealer) {
-  const token = process.env.BROWSERLESS_API_KEY;
-  if (!token) throw new Error('BROWSERLESS_API_KEY is not configured');
-  const region = process.env.BROWSERLESS_REGION || 'production-sfo.browserless.io';
-  if (!/^[a-z0-9-]+\.browserless\.io$/i.test(region)) throw new Error('Invalid Browserless region');
-  const endpoint = new URL('/content', 'https://' + region);
-  endpoint.searchParams.set('token', token);
-  const url = new URL('/newspecials.html', dealer.website);
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: url.href, gotoOptions: { waitUntil: 'domcontentloaded', timeout: 20_000 } }),
-      signal: AbortSignal.timeout(25_000),
-    });
-  } catch {
-    throw new Error('Browserless lease page request failed');
-  }
-  if (!response.ok) throw new Error(`Browserless HTTP ${response.status}`);
-  const dealerStatus = Number(response.headers.get('x-response-code'));
-  if (dealerStatus < 200 || dealerStatus >= 300) {
-    throw new Error(dealerStatus ? `Dealer specials HTTP ${dealerStatus}` : 'Browserless did not report a dealer response code');
-  }
-  const final = response.headers.get('x-response-url');
-  if (final && (new URL(final).origin !== url.origin || new URL(final).pathname !== url.pathname)) {
-    throw new Error('Dealer specials navigation redirected to another page');
-  }
-  const html = await response.text();
+  const html = await loadDealerPage(new URL('/newspecials.html', dealer.website));
   if (!/<title\b[^>]*>[^<]*\bNew Car Specials\b[^<]*<\/title>/i.test(html)) {
     throw new Error('Browserless returned an unexpected dealer page');
   }
