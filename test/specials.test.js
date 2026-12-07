@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLeaseOffers, speakLeaseOffer, currentLeaseOffers, refreshLeaseOffers } from '../src/inventory/specials.js';
+import { parseLeaseOffers, speakLeaseOffer, currentLeaseOffers, refreshLeaseOffers, matchingLeaseOffers, withinMonthlyLeaseBudget, speakLeaseOffers } from '../src/inventory/specials.js';
 
 const card = (date, description) => `<div id="special--123" class="card__coupon">
 <h2 class="card__title--main ">New 2027 Toyota Corolla LE</h2>
@@ -42,4 +42,22 @@ test('refreshes offers through Browserless and rejects a dealer-page error', asy
   remote.mock.mockImplementation(async () => new Response('', { headers: { 'X-Response-Code': '403' } }));
   await assert.rejects(refreshLeaseOffers(dealer), /Dealer page HTTP 403/);
   assert.equal(currentLeaseOffers(dealer, {}).fetchedAt, result.fetchedAt);
+});
+
+test('Highlander family includes both models, with their own trims and a monthly ceiling', () => {
+  const dealer = { timezone: 'America/New_York' };
+  const common = { expires: '2097-01-04', term: '39', miles: '7,500' };
+  const grand = { ...common, title: 'New 2026 Toyota Grand Highlander XLE AWD', model: 'grand highlander', stock: 'GRAND1', monthly: '339', due: '8,009' };
+  const regular = { ...common, title: 'New 2026 Toyota Highlander Limited AWD', model: 'highlander', stock: 'REG1', monthly: '449', due: '8,119' };
+  const other = { ...common, title: 'New 2026 Toyota Corolla LE', model: 'corolla', stock: 'OTHER1', monthly: '119', due: '7,789' };
+  const cached = [grand, regular, other];
+  const family = matchingLeaseOffers(cached, dealer, { model: 'Highlander' });
+  assert.deepEqual(family, [regular, grand]);
+  assert.deepEqual(matchingLeaseOffers(cached, dealer, { model: 'Grand Highlander' }), [grand]);
+  assert.deepEqual(matchingLeaseOffers(cached, dealer, { model: 'Highlander', exactModel: true }), [regular]);
+  assert.deepEqual(matchingLeaseOffers(cached, dealer, { model: 'Highlander', stock: 'REG1' }), [regular]);
+  assert.deepEqual(withinMonthlyLeaseBudget(family, 400, true), [grand]);
+  assert.deepEqual(withinMonthlyLeaseBudget(family, 339, true), []);
+  assert.deepEqual(withinMonthlyLeaseBudget(family, 339), [grand]);
+  assert.match(speakLeaseOffers(family), /Highlander Limited AWD is \$449.*Grand Highlander XLE AWD is \$339/);
 });
