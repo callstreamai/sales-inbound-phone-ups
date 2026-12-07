@@ -48,7 +48,8 @@ export async function exactListingSeatMaterial(dealer, record) {
 
 // Unit upholstery is deterministic: never borrow material from another slot/model.
 export function unitMaterialAnswer(question, facts) {
-  if (!/\b(leather|softex|upholstery|fabric|cloth|seating material|seat material|interior material)\b/i.test(question)) return null;
+  const asksInteriorColor = /\b(?:interior|seat|seats|upholstery|inside)\b/i.test(question) && /\bcolou?rs?\b/i.test(question);
+  if (!asksInteriorColor && !/\b(leather|softex|upholstery|fabric|cloth|seating material|seat material|interior material)\b/i.test(question)) return null;
   const units = (facts.units || []).filter(u => u && typeof u.stock === 'string' && u.stock);
   let candidates = units;
   const stock = units.find(u => question.toLowerCase().includes(u.stock.toLowerCase()));
@@ -64,6 +65,13 @@ export function unitMaterialAnswer(question, facts) {
   if (!units.length || !/\b(this|that|it|one|used|new|red|white|black|blue|green|silver|gray)\b/i.test(question) && !stock && !Number(facts.selected_slot)) return null;
   if (candidates.length !== 1) return { success: true, status: 'clarify_unit', helper_answer: 'Which of the listed vehicles would you like me to check the seating material for?', helper_sales_note: 'Caller asked about upholstery; the unit needs clarification.', helper_source: 'verified_unit_facts' };
   const u = candidates[0];
+  if (asksInteriorColor) {
+    const interior = String(u.interior || '').trim();
+    const verified = interior && !/^(?:unknown|unspecified|n\/a|null|none)$|\{\{/i.test(interior);
+    return { success: true, status: 'answered', helper_source: 'verified_unit_facts',
+      helper_answer: verified ? 'That listing shows ' + interior + ' inside.' : 'That listing does not give an interior color.',
+      helper_sales_note: 'Interior color checked on stock ' + u.stock };
+  }
   // Only an explicit upholstery label establishes material; a feature mentioning
   // a leather steering wheel or an interior color is not seating evidence.
   const material = String(u.interior || '');
