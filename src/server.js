@@ -51,6 +51,13 @@ const optStr = z.any().transform(clean);
 const optNum = z.any().transform((v) => { const s = clean(v).replace(/[^0-9.]/g, ''); return s ? Number(s) : null; });
 const optBool = z.any().transform((v) => (typeof v === 'boolean' ? v : /^(true|yes|y|1)$/i.test(clean(v))));
 
+const COROLLA_VARIANTS = new Set(['corolla', 'corolla hybrid', 'corolla hatchback', 'corolla cross', 'corolla cross hybrid', 'gr corolla']);
+
+function selectedCorollaVariant(value) {
+  const model = clean(value).toLowerCase();
+  return COROLLA_VARIANTS.has(model) ? model : '';
+}
+
 const DealerRef = { dealer_id: optStr, to: optStr, call_id: optStr };
 const SearchSchema = z.object({
   ...DealerRef,
@@ -115,7 +122,11 @@ app.post('/inventory/specials', requireAuth, (req, res) => {
   if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
     return res.json({ status: 'no_verified_terms', offer_spoken: '' });
   }
-  const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20),
+  const variant = selectedCorollaVariant(req.body?.corolla_variant);
+  if (!variant && !clean(req.body?.stock) && optBool.parse(req.body?.corolla_variant_needed)) {
+    return res.json({ status: 'clarify_corolla', offer_spoken: '' });
+  }
+  const query = { model: variant || clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20),
     exactModel: optBool.parse(req.body?.exact_model) };
   const monthlyMax = optNum.parse(req.body?.max_monthly);
   const exclusive = optBool.parse(req.body?.under_monthly);
@@ -175,6 +186,13 @@ app.post('/vehicle/answer', requireAuth, async (req, res) => {
 app.post('/inventory/search', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   const q = SearchSchema.parse(req.body || {});
+  const variant = selectedCorollaVariant(req.body?.corolla_variant);
+  if (!q.stock && !q.vin) {
+    if (!variant && optBool.parse(req.body?.corolla_variant_needed)) {
+      return res.json({ success: true, found: false, status: 'clarify_corolla', match_count: 0, results_spoken: '' });
+    }
+    if (variant) q.model = variant;
+  }
   const snap = getSnapshot(dealer.dealer_id);
   if (!snap.vehicles.length) {
     return res.json({ success: false, found: false, status: 'inventory_unavailable', match_count: 0, results_spoken: '', message: 'Inventory has not loaded for this dealer.' });
