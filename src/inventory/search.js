@@ -159,7 +159,7 @@ export function colorMatches(actual, requested, make = '') {
   if (a === b || a.includes(b)) return true;
   const toyota = {
     white: ['ice cap', 'wind chill pearl', 'super white', 'blizzard pearl'],
-    black: ['midnight black metallic', 'jet black', 'black sand pearl', 'celestial black', 'attitude black'],
+    black: ['inked', 'midnight black metallic', 'jet black', 'black sand pearl', 'celestial black', 'attitude black'],
   };
   return norm(make) === 'toyota' && (toyota[b] || []).includes(a);
 }
