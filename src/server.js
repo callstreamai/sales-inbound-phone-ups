@@ -7,7 +7,7 @@ import morgan from 'morgan';
 import { z } from 'zod';
 import { findDealer, allDealers, salesStatus } from './dealers.js';
 import { getSnapshot, refreshDealer, refreshAll, startScheduler, cacheSummary, loadSeed, knownSources } from './inventory/cache.js';
-import { searchVehicles, facets, requestedModels, findByStockOrVin, normalizeCondition } from './inventory/search.js';
+import { colorMatches, searchVehicles, facets, requestedModels, findByStockOrVin, normalizeCondition } from './inventory/search.js';
 import { spokenVehicle, spokenResults, spokenPrice, spokenDetails } from './inventory/spoken.js';
 import { vinStillListed } from './inventory/liveCheck.js';
 import { buildAdf } from './lead/adf.js';
@@ -183,6 +183,17 @@ app.post('/inventory/search', requireAuth, (req, res) => {
     if (variant) q.model = variant;
   }
   const snap = getSnapshot(dealer.dealer_id);
+  if (req.body?.interior_options === true && snap.vehicles.length && q.model) {
+    const pool = searchVehicles(snap.vehicles, { ...q, color: '' }).matches.filter(v =>
+      (!q.year || Number(v.year) === q.year) && (!q.trim || clean(v.trim).toLowerCase() === q.trim.toLowerCase()));
+    const selected = new Set(searchVehicles(pool, q).matches.filter(v => !q.color || colorMatches(v.exterior_color, q.color, v.make)));
+    const materials = units => [...new Set(units.map(v => v.interior_color).filter(Boolean))];
+    const examples = [...new Set(pool.filter(v => !selected.has(v) && v.interior_color && !materials([...selected]).includes(v.interior_color))
+      .map(v => v.interior_color + ' with ' + v.exterior_color + ' exterior'))].slice(0, 2);
+    return res.json({ status: 'interior_options', interior_options_spoken:
+      (selected.size && materials([...selected]).length ? 'The matching listings show ' + materials([...selected]).join(' or ') + '.' : 'I could not verify an interior for that combination.') +
+      (examples.length ? ' With a different exterior, I also see ' + examples.join(', or ') + '.' : '') });
+  }
   if (!snap.vehicles.length) {
     return res.json({ success: false, found: false, status: 'inventory_unavailable', match_count: 0, results_spoken: '', message: 'Inventory has not loaded for this dealer.' });
   }
