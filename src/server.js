@@ -194,6 +194,31 @@ app.post('/inventory/search', requireAuth, (req, res) => {
     if (variant) q.model = variant;
   }
   const snap = getSnapshot(dealer.dealer_id);
+  const excludedInterior = clean(req.body?.exclude_interior_color).toLowerCase();
+  if (excludedInterior === 'red' && snap.vehicles.length && !q.stock && !q.vin) {
+    const model = q.model || requestedModels(q)[0];
+    const result = searchVehicles(snap.vehicles, { ...q, model, color: '' });
+    const pool = result.relaxed ? [] : result.matches;
+    const exteriorMatches = pool.filter(v => !q.color || colorMatches(v.exterior_color, q.color, v.make));
+    const eligible = v => /\b(black|gray|grey|moonstone|beige|tan|ivory|white|brown|blue|charcoal|ash|graphite|bisque|macadamia)\b/i.test(v.interior_color || '') && !/red/i.test(v.interior_color);
+    const exact = exteriorMatches.filter(eligible);
+    const alternate = pool.filter(v => !exteriorMatches.includes(v) && eligible(v))
+      .sort((a, b) => Number(/moonstone/i.test(b.interior_color)) - Number(/moonstone/i.test(a.interior_color)));
+    const selected = exact[0] || alternate[0];
+    const interiors = [...new Set(exteriorMatches.map(v => v.interior_color).filter(Boolean))];
+    let answer = exact.length ? 'I found a listing that meets both preferences.' :
+      'I could not verify a listing meeting both preferences.' + (interiors.length ? ' The requested exterior is listed with ' + interiors.join(' or ') + ' inside.' : '');
+    if (selected) {
+      answer += (exact.length ? ' This one has ' : ' With a different exterior, one option has ') +
+        selected.interior_color + ' inside and ' + selected.exterior_color + ' outside.';
+      if (selected.in_production) answer += ' It is still in production.';
+      else if (selected.in_transit) answer += ' It is in transit.';
+    }
+    return res.json({ status: 'interior_options', interior_options_spoken: answer,
+      exact_match_count: exact.length, alternative_count: alternate.length,
+      ...flatVehicle(selected, 'vehicle'), ...flatVehicle(selected, 'vehicle_1'),
+      ...flatVehicle(null, 'vehicle_2'), ...flatVehicle(null, 'vehicle_3') });
+  }
   if (req.body?.interior_options === true && snap.vehicles.length && q.model) {
     const pool = searchVehicles(snap.vehicles, { ...q, color: '' }).matches.filter(v =>
       (!q.year || Number(v.year) === q.year) && (!q.trim || clean(v.trim).toLowerCase() === q.trim.toLowerCase()));
