@@ -194,6 +194,13 @@ app.post('/inventory/search', requireAuth, (req, res) => {
     if (variant) q.model = variant;
   }
   const snap = getSnapshot(dealer.dealer_id);
+  if (req.body?.interior_options === true && optBool.parse(req.body?.single_interior_question)) {
+    const unit = findByStockOrVin(snap.vehicles, { stock: clean(req.body?.interior_reference_stock) });
+    const interior = clean(unit?.interior_color);
+    return res.json({ status: 'single_interior', interior_options_spoken: interior
+      ? 'That listing shows ' + interior + ' on the seats.'
+      : 'I could not verify the seat color for that listing.' });
+  }
   const excludedInterior = clean(req.body?.exclude_interior_color).toLowerCase();
   if (excludedInterior === 'red' && snap.vehicles.length && !q.stock && !q.vin) {
     const model = q.model || requestedModels(q)[0];
