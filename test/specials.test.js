@@ -40,6 +40,6 @@ test('refreshes offers through Browserless and rejects a dealer-page error', asy
   assert.deepEqual(currentLeaseOffers(dealer, { model: 'Camry' }).offers, []);
   assert.equal(remote.mock.callCount(), 1);
   remote.mock.mockImplementation(async () => new Response('', { headers: { 'X-Response-Code': '403' } }));
-  await assert.rejects(refreshLeaseOffers(dealer), /Dealer specials HTTP 403/);
+  await assert.rejects(refreshLeaseOffers(dealer), /Dealer page HTTP 403/);
   assert.equal(currentLeaseOffers(dealer, {}).fetchedAt, result.fetchedAt);
 });
