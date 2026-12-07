@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { exactListingSeatMaterial, unitMaterialAnswer } from './inventory/vehicleAnswer.js';
-import { currentLeaseOffers, speakLeaseOffer, startLeaseOffersRefresh } from './inventory/specials.js';
+import { currentLeaseOffers, speakLeaseOffers, startLeaseOffersRefresh, withinMonthlyLeaseBudget } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -114,13 +114,25 @@ app.post('/inventory/specials', requireAuth, (req, res) => {
   if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
     return res.json({ status: 'no_verified_terms', offer_spoken: '' });
   }
-  const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20) };
+  const query = { model: clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20),
+    exactModel: optBool.parse(req.body?.exact_model) };
+  const monthlyMax = optNum.parse(req.body?.max_monthly);
+  const exclusive = optBool.parse(req.body?.under_monthly);
   const current = currentLeaseOffers(dealer, query);
   if (!current) return res.json({ status: 'unavailable', offer_spoken: '' });
-  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt };
+  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt, offer_model_match_count: current.offers.length };
   if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', ...provenance });
-  const [offer] = current.offers;
-  return res.json({ status: 'verified', offer_spoken: speakLeaseOffer(offer), offer_stock: offer.stock, offer_expires: offer.expires, ...provenance });
+  const matching = withinMonthlyLeaseBudget(current.offers, monthlyMax, exclusive);
+  if (!matching.length) {
+    return res.json({ status: 'no_budget_match', offer_spoken: '', offer_count: 0, offer_max_monthly: monthlyMax, ...provenance });
+  }
+  // Keep ordinary lookup behavior for unrelated models. A Highlander-family or
+  // budget-filtered query can present more than one verified match.
+  const family = matching.some(offer => offer.model === 'highlander') && matching.some(offer => offer.model === 'grand highlander');
+  const selected = (family || monthlyMax) ? matching.slice(0, 3) : matching.slice(0, 1);
+  return res.json({ status: 'verified', offer_spoken: speakLeaseOffers(selected), offer_stock: selected[0].stock,
+    offer_expires: selected[0].expires, offer_count: matching.length, offer_max_monthly: monthlyMax,
+    offer_titles: selected.map(offer => offer.title), ...provenance });
 });
 
 // Read-only vehicle helper; deterministic material answers prevent cross-unit inference.
