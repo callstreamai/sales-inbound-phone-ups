@@ -242,6 +242,18 @@ app.post('/inventory/search', requireAuth, (req, res) => {
   res.json(payload);
 });
 
+const corollaPaintNames = new Map([
+  ['Inked', 'black, called Inked'], ['Underground', 'dark gray, called Underground'],
+  ['Blueprint', 'blue, called Blueprint'], ['Ruby Flare Pearl', 'red, called Ruby Flare Pearl'],
+  ['Ice Cap', 'white, called Ice Cap'], ['Wind Chill Pearl', 'pearl white, called Wind Chill Pearl'],
+  ['Classic Silver Metallic', 'silver, called Classic Silver Metallic']
+]);
+
+function spokenPaint(value, model) {
+  if (!/^corolla\b/i.test(model || '')) return value;
+  return value.replace(/^(.+?)(?= \(\d+\)$|$)/, name => corollaPaintNames.get(name) || name);
+}
+
 function searchPayload(snap, q) {
   const stockQueried = Boolean(q.stock || q.vin);
   const stockHit = stockQueried ? findByStockOrVin(snap.vehicles, q) : null;
@@ -279,7 +291,7 @@ function searchPayload(snap, q) {
   let opening = '';
   if (first && !relaxed && normalizeCondition(q.condition) !== 'either' && clean(q.condition) !== 'either') {
     const label = [first.year, first.make, first.model, first.trim].filter(Boolean).join(' ');
-    const color = first.exterior_color ? ' in ' + cleanInventoryText(first.exterior_color) : '';
+    const color = first.exterior_color ? ' in ' + spokenPaint(cleanInventoryText(first.exterior_color), first.model) : '';
     const timing = first.in_production ? ' It is still in production.' : first.in_transit ? ' It is in transit to the dealership.' : '';
     opening = (stockHit ? "I found that stock number. It's a " : "One match is a ") + label + color + '.' + timing + ' Would you like any details?';
   }
@@ -291,7 +303,7 @@ function searchPayload(snap, q) {
     inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
     no_match_spoken: matches.length ? '' : (modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
-    available_trims: f.trims.join(', '), available_colors: f.colors.join(', '), available_years: f.years.join(', '),
+    available_trims: f.trims.join(', '), available_colors: f.colors.map(color => spokenPaint(color, q.model)).join(', '), available_years: f.years.join(', '),
     price_low_spoken: f.price_low ? spokenPrice(f.price_low) : '', price_high_spoken: f.price_high ? spokenPrice(f.price_high) : '',
     inventory_as_of: snap.refreshed_at, ...flatVehicle(top[0], 'vehicle'), ...flatVehicle(top[0], 'vehicle_1'), ...flatVehicle(top[1], 'vehicle_2'), ...flatVehicle(top[2], 'vehicle_3'),
   };
