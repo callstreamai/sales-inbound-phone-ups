@@ -146,3 +146,17 @@ test('sedan search recognizes dealer four-door labels without treating hatchback
   const withinYears = searchVehicles(units, { ...query, min_year: 2020, max_year: 2022 });
   assert.deepEqual(withinYears.matches.map(unit => unit.stock), ['CAMRY']);
 });
+
+test('explicit price and mileage caps reject over-limit vehicles and strict equality', () => {
+  const eligible = { model: 'Camry', condition: 'used', stock: 'A', price: 29999, mileage: 49999 };
+  const inventory = [eligible,
+    { ...eligible, stock: 'B', price: 30000 },
+    { ...eligible, stock: 'C', price: 30001 },
+    { ...eligible, stock: 'D', mileage: 50000 },
+    { ...eligible, stock: 'E', mileage: null },
+  ];
+  const query = { model: 'Camry', condition: 'used', hard_limits: true, max_price: 30000, max_mileage: 50000 };
+  assert.deepEqual(searchVehicles(inventory, { ...query, under_price: true, under_mileage: true }).matches.map(x => x.stock), ['A']);
+  assert.deepEqual(searchVehicles(inventory, { ...query, under_used_mileage: true, max_mileage: 0, max_used_mileage: 50000 }).matches.map(x => x.stock), ['A', 'B']);
+  assert.deepEqual(searchVehicles(inventory, query).matches.map(x => x.stock), ['A', 'D', 'B']);
+});
