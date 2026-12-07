@@ -38,10 +38,15 @@ function localDate(dealer) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: dealer.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 
-export function matchingLeaseOffers(offers, dealer, { model, stock } = {}) {
+export function matchingLeaseOffers(offers, dealer, { model, stock, exactModel = false } = {}) {
   const today = localDate(dealer);
   const key = model ? detectModel(model) : '';
-  return offers.filter(offer => offer.expires >= today && (!model || (key && offer.model === key)) && (!stock || offer.stock === stock.toUpperCase()));
+  const family = key === 'highlander' && !exactModel && !stock;
+  const matches = offers.filter(offer => offer.expires >= today
+    && (!model || (key && (offer.model === key || (family && offer.model === 'grand highlander'))))
+    && (!stock || offer.stock === stock.toUpperCase()));
+  if (family) matches.sort((a, b) => Number(a.model === 'grand highlander') - Number(b.model === 'grand highlander'));
+  return matches;
 }
 
 async function loadLeasePage(dealer) {
@@ -82,4 +87,25 @@ export function currentLeaseOffers(dealer, query) {
 export function speakLeaseOffer(offer) {
   const date = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(offer.expires));
   return `The advertised ${offer.title.replace(/^New /, '')} lease is $${offer.monthly} a month for ${offer.term} months, with $${offer.due} due at signing and ${offer.miles} miles per year. Tax, title and registration are extra. It applies to the advertised stock unit for well-qualified lessees through ${date}.`;
+}
+
+export function withinMonthlyLeaseBudget(offers, maximum, exclusive = false) {
+  if (!maximum) return offers;
+  return offers.filter(({ monthly }) => {
+    const amount = Number(monthly.replaceAll(',', ''));
+    return exclusive ? amount < maximum : amount <= maximum;
+  });
+}
+
+export function speakLeaseOffers(offers) {
+  if (offers.length === 1) return speakLeaseOffer(offers[0]);
+  const common = offers.every(offer => offer.term === offers[0].term
+    && offer.miles === offers[0].miles && offer.expires === offers[0].expires);
+  if (!common) return offers.map(speakLeaseOffer).join(' ');
+  const quotes = offers.map(offer =>
+    `The ${offer.title.replace(/^New /, '')} is $${offer.monthly} a month with $${offer.due} due at signing.`);
+  const first = offers[0];
+  const date = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(first.expires));
+  const subject = offers.length === 2 ? 'Both' : 'These offers';
+  return `${quotes.join(' ')} ${subject} are for ${first.term} months and ${first.miles} miles per year, for well-qualified lessees, through ${date}. Tax, title and registration are extra.`;
 }
