@@ -22,7 +22,7 @@ const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
 const READ_ONLY_STAGE = process.env.BALISE_INVENTORY_READ_ONLY === 'true';
 const stageFixture = READ_ONLY_STAGE && process.env.BALISE_STAGE_LIVE_INVENTORY !== 'true' ? JSON.parse(readFileSync(new URL('../staging/balise-test-fixture.json', import.meta.url), 'utf8')) : null;
-const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer', '/lead/submit']);
+const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer', '/lead/submit', '/lead/callback-contact']);
 
 
 const app = express();
@@ -56,6 +56,7 @@ const SearchSchema = z.object({
   ...DealerRef,
   models: z.array(z.string().trim().min(1).max(100)).max(8).nullish().transform(v => v || []),
   condition: optStr, year: optNum, min_year: optNum, max_year: optNum, exact_identifier_only: optBool, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
+  hard_limits: optBool, under_price: optBool, under_mileage: optBool, under_used_mileage: optBool,
   body_style: optStr, color: optStr, max_price: optNum, max_mileage: optNum, max_used_mileage: optNum, stock: optStr, vin: optStr, vehicle_interest_text: optStr,
 });
 const VehicleSchema = z.object({ ...DealerRef, stock: optStr, vin: optStr });
@@ -102,7 +103,7 @@ app.post('/call/start', requireAuth, (req, res) => {
   const counts = { new: 0, used: 0 };
   for (const v of snap.vehicles) counts[v.condition === 'new' ? 'new' : 'used']++;
   res.json({
-    success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, brand: dealer.brand || '', dealer_address: dealer.address || '',
+    success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, caller_ani_last4: callerAni(req.body?.from).slice(-4), brand: dealer.brand || '', dealer_address: dealer.address || '',
     sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', service_phone: dealer.service_phone || '', parts_phone: dealer.parts_phone || '',
     ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: stageFixture ? '' : snap.refreshed_at || '',
   });
@@ -244,7 +245,9 @@ function searchPayload(snap, q) {
   let broadened = '';
   // Nothing matched: drop the narrowest preferences one at a time so the agent can offer the closest units.
   if (!matches.length && !exactOnly) {
-    for (const drop of [['trim'], ['trim', 'color'], ['trim', 'color', 'year'], ['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']]) {
+    const relaxations = [['trim'], ['trim', 'color'], ['trim', 'color', 'year']];
+    if (!q.hard_limits) relaxations.push(['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']);
+    for (const drop of relaxations) {
       const q2 = { ...q }; for (const k of drop) q2[k] = k === 'year' || k === 'max_price' ? null : '';
       const r = searchVehicles(snap.vehicles, q2);
       if (r.matches.length) { matches = r.matches; notes = r.notes; relaxed = true; broadened = `Nothing matched exactly; closest units shown after ignoring ${drop.join(', ')}.`; break; }
@@ -277,6 +280,7 @@ function searchPayload(snap, q) {
     stock_queried: stockQueried, stock_found: Boolean(stockHit), stock_spoken: q.stock ? q.stock.toUpperCase().replace(/[^A-Z0-9]/g, '').split('').join(' ') : '',
     success: true, found: matches.length > 0, status: matches.length ? (relaxed ? 'partial_match' : 'match') : 'no_match', match_count: matches.length, exact_match_count: relaxed ? 0 : matches.length, alternative_count: relaxed ? matches.length : 0, broadened_note: broadened,
     condition_comparison_spoken: comparison, new_match_count: newMatches.length, used_match_count: usedMatches.length,
+    color_callback_eligible: q.condition === 'new' && Boolean(q.color) && relaxed && !broadened && notes.some(n => n.length === 1 && n[0] === 'color_miss'),
     inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
     no_match_spoken: matches.length ? '' : (modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
@@ -303,6 +307,30 @@ function phoneDigits(value) {
   const parts = String(value || '').toLowerCase().match(/\d+|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g) || [];
   return parts.map(part => phoneWords[part] ?? part).join('').replace(/^1(?=\d{10}$)/, '');
 }
+
+function callerAni(value) {
+  if (typeof value !== 'string' || !/^[+\d\s().-]+$/.test(value)) return '';
+  const number = phoneDigits(value);
+  return number.length === 10 ? number : '';
+}
+
+app.post('/lead/callback-contact', requireAuth, async (req, res) => {
+  const number = callerAni(req.body?.from);
+  const reply = clean(req.body?.confirmation);
+  const affirmative = /^(?:(?:uh|um|oh)[,.]?\s+)*(?:yes\b|yeah\b|yep\b|sure\b|correct\b|okay\b|ok\b|that(?:’|')s (?:fine|right|correct|the best number)\b|(?:you can )?(?:use|call) (?:that|this|me at that) number\b)/i.test(reply);
+  if (!number || !affirmative || /\b(?:no|not|don.t|different|wrong|instead|another|but|except|actually|rather)\b/i.test(reply) || /\d{3}/.test(reply)) {
+    return res.json({ status: 'callback_ani_unverified', validated_callback_phone: '' });
+  }
+  if (READ_ONLY_STAGE) {
+    try {
+      const response = await fetch('https://sales-inbound-phone-ups.onrender.com/health', { signal: AbortSignal.timeout(2500) });
+      if (!response.ok || (await response.json()).lead_mode !== 'safe') throw new Error('test inbox verification failed');
+    } catch {
+      return res.json({ status: 'callback_contact_unavailable', validated_callback_phone: '' });
+    }
+  }
+  return res.json({ status: 'callback_ani_verified', validated_callback_phone: number });
+});
 
 const sentLeads = new Map(); // call_id -> response (idempotency for webhook retries)
 
