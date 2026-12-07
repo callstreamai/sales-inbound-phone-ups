@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { unitMaterialAnswer } from './inventory/vehicleAnswer.js';
+import { exactListingSeatMaterial, unitMaterialAnswer } from './inventory/vehicleAnswer.js';
 import { currentLeaseOffers, speakLeaseOffer, startLeaseOffersRefresh } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
@@ -21,7 +21,7 @@ const SAFE_LEAD_EMAIL = process.env.SAFE_LEAD_EMAIL || '';
 const LEAD_ARCHIVE_BCC = process.env.LEAD_ARCHIVE_BCC || '';
 const SERVICE = 'sales-inbound-phone-ups';
 const READ_ONLY_STAGE = process.env.BALISE_INVENTORY_READ_ONLY === 'true';
-const stageFixture = READ_ONLY_STAGE ? JSON.parse(readFileSync(new URL('../staging/balise-test-fixture.json', import.meta.url), 'utf8')) : null;
+const stageFixture = READ_ONLY_STAGE && process.env.BALISE_STAGE_LIVE_INVENTORY !== 'true' ? JSON.parse(readFileSync(new URL('../staging/balise-test-fixture.json', import.meta.url), 'utf8')) : null;
 const STAGE_READ_PATHS = new Set(['/', '/health', '/call/start', '/inventory/search', '/inventory/specials', '/vehicle/answer', '/lead/submit']);
 
 
@@ -130,7 +130,19 @@ app.post('/vehicle/answer', requireAuth, async (req, res) => {
     return res.status(400).json({ success: false, status: 'invalid_question' });
   }
   const material = unitMaterialAnswer(question, facts);
-  if (material) return res.json(material);
+  if (material) {
+    if (material.needs_exact_listing) {
+      const dealer = resolveDealer(req, res); if (!dealer) return;
+      const record = findByStockOrVin(getSnapshot(dealer.dealer_id).vehicles, { stock: material.needs_exact_listing });
+      const verified = await exactListingSeatMaterial(dealer, record);
+      delete material.needs_exact_listing;
+      if (verified) {
+        material.helper_answer = `The dealer's listing for this vehicle specifies ${verified}.`;
+        material.helper_source = 'exact_dealer_listing';
+      }
+    }
+    return res.json(material);
+  }
   try {
     const result = await fetch('https://alphadrive-sales-helper-staging.onrender.com/assist', {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${WEBHOOK_SECRET}` },
