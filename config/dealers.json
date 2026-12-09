@@ -103,12 +103,16 @@
     "live_check_url": "https://www.classicarlington.com/sitemap.aspx",
     "direct_sources": {
       "new": [
-        "https://www.classicarlington.com/api/vhcliaa/vehicle-pages/cosmos/srp/vehicles/5089/2908332"
+        "https://www.classicarlington.com/api/vhcliaa/vehicle-pages/cosmos/srp/vehicles/5089/2908332?pn=96"
       ],
       "used": [
-        "https://www.classicarlington.com/api/vhcliaa/vehicle-pages/cosmos/srp/vehicles/5089/2908367"
+        "https://www.classicarlington.com/api/vhcliaa/vehicle-pages/cosmos/srp/vehicles/5089/2908367?pn=96"
       ]
     },
-    "max_pages": 100
+    "max_pages": 100,
+    "srp": {
+      "new": "/searchnew.aspx?pn=96",
+      "used": "/searchused.aspx?pn=96"
+    }
   }
 ]
