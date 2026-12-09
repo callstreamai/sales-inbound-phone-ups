@@ -146,3 +146,12 @@ test('sedan search recognizes dealer four-door labels without treating hatchback
   const withinYears = searchVehicles(units, { ...query, min_year: 2020, max_year: 2022 });
   assert.deepEqual(withinYears.matches.map(unit => unit.stock), ['CAMRY']);
 });
+
+ test('Classic models and SUV feed aliases preserve exact requested filters', () => {
+  assert.deepEqual(detectModels('GMC Sierra 1500 or Buick Enclave'), ['sierra 1500', 'enclave']);
+  const vehicles = [{ model: 'Terrain', make: 'GMC', body: 'SUV', condition: 'used', price: 20000 }, { model: 'Acadia', make: 'GMC', body: 'Sport Utility', condition: 'used', price: 22000 }];
+  const result = searchVehicles(vehicles, { model: 'Terrain', body_style: 'Sport Utility' });
+  assert.equal(result.exact_count, 1);
+  assert.equal(result.matches[0].model, 'Terrain');
+  assert.equal(searchVehicles(vehicles, {body_style:'SUV'}).exact_count, 2);
+ });

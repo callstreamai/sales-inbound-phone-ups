@@ -41,6 +41,8 @@ function bodyStyleMatch(vehicle, requested) {
   const body = norm(cleanInventoryText(vehicle.body));
   const model = norm(vehicle.model);
   const wanted = norm(requested);
+  const suvAlias = /^(?:suv|sport utility(?: vehicle)?)$/;
+  if (suvAlias.test(wanted)) return suvAlias.test(body) ? 1 : -1;
   const sedanAlias = /^(?:sedan|4\s*(?:dr|door) (?:car|sedan)|four door (?:car|sedan))$/;
   if (!sedanAlias.test(wanted)) return textMatch(`${body} ${model}`, wanted);
   if (/\b(?:hatchback|liftback|wagon|coupe|convertible|sport utility|suv|truck)\b/.test(`${body} ${model}`)) return -1;
@@ -48,7 +50,7 @@ function bodyStyleMatch(vehicle, requested) {
 }
 
 // Known model names, longest first so "Corolla Cross" wins over "Corolla".
-const MODELS = ['grand highlander', 'corolla cross hybrid', 'corolla hatchback', 'corolla hybrid', 'corolla cross', 'land cruiser', 'rav4 prime', 'prius prime', 'gr corolla', 'gr supra', 'highlander', 'sequoia', 'tacoma', 'tundra', '4runner', 'corolla', 'camry', 'sienna', 'prius', 'crown', 'bz woodland', 'bz4x', 'bz', 'rav4', 'gr86', 'supra', 'venza', 'mirai', 'chr', 'avalon', 'yaris'];
+const MODELS = ['sierra 3500hd', 'sierra 2500hd', 'sierra 1500', 'sierra ev', 'hummer ev suv', 'hummer ev pickup', 'hummer ev', 'yukon xl', 'encore gx', 'envista', 'envision', 'enclave', 'encore', 'terrain', 'acadia', 'yukon', 'canyon', 'grand highlander', 'corolla cross hybrid', 'corolla hatchback', 'corolla hybrid', 'corolla cross', 'land cruiser', 'rav4 prime', 'prius prime', 'gr corolla', 'gr supra', 'highlander', 'sequoia', 'tacoma', 'tundra', '4runner', 'corolla', 'camry', 'sienna', 'prius', 'crown', 'bz woodland', 'bz4x', 'bz', 'rav4', 'gr86', 'supra', 'venza', 'mirai', 'chr', 'avalon', 'yaris'];
 export function detectModel(text) {
   const t = ' ' + spoken(text) + ' ';
   for (const m of MODELS) { const re = new RegExp('\\b' + m.replace(/ /g, ' ?') + 's?\\b'); if (re.test(t)) return m; }
