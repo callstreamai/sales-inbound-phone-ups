@@ -115,13 +115,13 @@ app.post('/inventory/specials', requireAuth, (req, res) => {
   if (!variant && !clean(req.body?.stock) && optBool.parse(req.body?.corolla_variant_needed)) {
     return res.json({ status: 'clarify_corolla', offer_spoken: '' });
   }
-  const query = { model: variant || clean(req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20),
+  const query = { model: variant || clean(req.body?.requested_model ?? req.body?.model).slice(0, 100), stock: clean(req.body?.stock).slice(0, 20),
     exactModel: optBool.parse(req.body?.exact_model) };
   const monthlyMax = optNum.parse(req.body?.max_monthly);
   const exclusive = optBool.parse(req.body?.under_monthly);
   const current = currentLeaseOffers(dealer, query);
   if (!current) return res.json({ status: 'unavailable', offer_spoken: '' });
-  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt, offer_source_url: new URL('/newspecials.html', dealer.website).href, offer_model_match_count: current.offers.length };
+  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt, offer_source_url: new URL('/newspecials.html', dealer.website).href, offer_requested_model: query.model, offer_model_match_count: current.offers.length };
   if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', offer_count: 0, offer_max_monthly: monthlyMax, ...provenance });
   const matching = withinMonthlyLeaseBudget(current.offers, monthlyMax, exclusive);
   if (!matching.length) {

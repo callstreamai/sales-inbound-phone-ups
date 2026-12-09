@@ -34,7 +34,7 @@ test('Classic HTTP specials endpoint filters fixture offers and refuses stale ca
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>server.close());
  const post=async body=> (await nativeFetch(`http://127.0.0.1:${server.address().port}/inventory/specials`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dealer_id:dealer.dealer_id,kind:'lease',...body})})).json();
  const yes=await post({max_monthly:400,under_monthly:true});assert.equal(yes.status,'verified');assert.equal(yes.offer_count,1);assert.ok(yes.offer_spoken.includes(terms));
- const no=await post({model:'Terrain',max_monthly:399,under_monthly:true});assert.equal(no.status,'no_budget_match');assert.equal(no.offer_spoken,'');
+ const no=await post({requested_model:'Terrain',max_monthly:399,under_monthly:true});assert.equal(no.status,'no_budget_match');assert.equal(no.offer_requested_model,'Terrain');assert.equal(no.offer_spoken,'');
  assert.equal((await post({model:'Acadia'})).status,'no_verified_terms');
  const time=Date.now;t.mock.method(Date,'now',()=>time()+66*60_000);assert.equal((await post({})).status,'unavailable');
 });
