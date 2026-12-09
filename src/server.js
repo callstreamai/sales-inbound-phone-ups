@@ -108,7 +108,7 @@ app.post('/call/start', requireAuth, (req, res) => {
 // The dealer's published lease terms are separate from cached vehicle prices.
 app.post('/inventory/specials', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
-  if (dealer.dealer_id !== 'balise-toyota-warwick' || clean(req.body?.kind) !== 'lease') {
+  if (!['balise-toyota-warwick', 'classic-buick-gmc-arlington'].includes(dealer.dealer_id) || clean(req.body?.kind) !== 'lease') {
     return res.json({ status: 'no_verified_terms', offer_spoken: '' });
   }
   const variant = selectedCorollaVariant(req.body?.corolla_variant);
@@ -121,8 +121,8 @@ app.post('/inventory/specials', requireAuth, (req, res) => {
   const exclusive = optBool.parse(req.body?.under_monthly);
   const current = currentLeaseOffers(dealer, query);
   if (!current) return res.json({ status: 'unavailable', offer_spoken: '' });
-  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt, offer_model_match_count: current.offers.length };
-  if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', ...provenance });
+  const provenance = { source: 'browserless', offers_fetched_at: current.fetchedAt, offer_source_url: new URL('/newspecials.html', dealer.website).href, offer_model_match_count: current.offers.length };
+  if (!current.offers.length) return res.json({ status: 'no_verified_terms', offer_spoken: '', offer_count: 0, offer_max_monthly: monthlyMax, ...provenance });
   const matching = withinMonthlyLeaseBudget(current.offers, monthlyMax, exclusive);
   if (!matching.length) {
     return res.json({ status: 'no_budget_match', offer_spoken: '', offer_count: 0, offer_max_monthly: monthlyMax, ...provenance });
@@ -448,6 +448,8 @@ if (process.env.NODE_ENV !== 'test') {
     startScheduler();
     const balise = findDealer({ dealer_id: 'balise-toyota-warwick' });
     if (balise) startLeaseOffersRefresh(balise);
+    const classic = findDealer({ dealer_id: 'classic-buick-gmc-arlington' });
+    if (classic) startLeaseOffersRefresh(classic);
   });
 }
 export default app;
