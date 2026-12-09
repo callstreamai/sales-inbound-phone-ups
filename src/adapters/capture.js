@@ -36,7 +36,7 @@ async function domVehicles(page) {
   });
 }
 
-async function capturePage(page, url, condition, baseUrl, sources) {
+async function capturePage(page, url, condition, baseUrl, sources, networkIdleTimeout = NAV_TIMEOUT_MS) {
   const payloads = [];
   const onResponse = async (res) => {
     try {
@@ -50,7 +50,7 @@ async function capturePage(page, url, condition, baseUrl, sources) {
   page.on('response', onResponse);
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
-    await page.waitForLoadState('networkidle', { timeout: NAV_TIMEOUT_MS }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: networkIdleTimeout }).catch(() => {});
     await page.waitForTimeout(SETTLE_MS);
   } finally {
     page.off('response', onResponse);
@@ -85,7 +85,7 @@ export async function captureCondition(browser, dealer, condition) {
   try {
     for (let i = 0; i < maxPages; i++) {
       const url = pageUrl(dealer, condition, i, perPage || 1);
-      const found = await capturePage(page, url, condition, dealer.website, sources);
+      const found = await capturePage(page, url, condition, dealer.website, sources, dealer.capture_network_idle_timeout_ms || NAV_TIMEOUT_MS);
       if (i === 0) perPage = found.length;
       let added = 0;
       for (const v of found) if (!all.has(v.vin)) { all.set(v.vin, v); added++; }

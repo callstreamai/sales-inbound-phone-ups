@@ -33,7 +33,7 @@ export function buildAdf({ dealer, customer, vehicle, comments, trade, timeframe
   const commentLines = [
     comments,
     timeframe ? `Timeframe: ${timeframe}` : '',
-    trade && trade.has_trade ? `Trade-in: ${[trade.year, trade.make, trade.model].filter(Boolean).join(' ') || trade.description || 'yes'}` : 'Trade-in: no',
+    trade?.known === false ? 'Trade-in: not discussed' : trade && trade.has_trade ? `Trade-in: ${[trade.year, trade.make, trade.model].filter(Boolean).join(' ') || trade.description || 'yes'}` : 'Trade-in: no',
     call_id ? `Source: inbound phone call handled by ${provider}. Call ID ${call_id}.` : `Source: inbound phone call handled by ${provider}.`,
   ].filter(Boolean).join('\n');
   const xml =

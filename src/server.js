@@ -372,14 +372,15 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
   // Prefer the cached record for the chosen unit so the ADF carries the exact VIN/stock/price.
   const snap = getSnapshot(dealer.dealer_id);
   const cached = findByStockOrVin(snap.vehicles, { vin: b.vehicle_vin, stock: b.vehicle_stock }) || (b.caller_stock ? findByStockOrVin(snap.vehicles, { stock: b.caller_stock }) : null);
-  const vehicle = cached || (b.vehicle_model ? { vin: b.vehicle_vin, stock: b.vehicle_stock, year: b.vehicle_year, make: b.vehicle_make || dealer.brand, model: b.vehicle_model, trim: b.vehicle_trim, condition: /new/i.test(b.vehicle_condition) ? 'new' : b.vehicle_condition ? 'used' : '', exterior_color: b.vehicle_color, price: b.vehicle_price, price_type: 'listed' } : null);
+  const vehicle = cached || (b.vehicle_model ? { vin: b.vehicle_vin, stock: b.vehicle_stock, year: b.vehicle_year, make: b.vehicle_make || (dealer.dealer_id === 'classic-buick-gmc-arlington' ? '' : dealer.brand), model: b.vehicle_model, trim: b.vehicle_trim, condition: /new/i.test(b.vehicle_condition) ? 'new' : b.vehicle_condition ? 'used' : '', exterior_color: b.vehicle_color, price: b.vehicle_price, price_type: 'listed' } : null);
   const commentParts = [b.comments,
     b.caller_stock ? `Caller asked about stock number ${b.caller_stock.toUpperCase()}${cached ? '' : ' (not matched to the website inventory snapshot; please confirm)'}.` : '',
     b.caller_price_quoted ? `Caller referenced a price of ${b.caller_price_quoted} from the website.` : '', b.vehicle_interest_text && !cached ? `Vehicle of interest (caller's words): ${b.vehicle_interest_text}` : '', b.consent_recorded ? 'Caller consented to call recording.' : ''].filter(Boolean).join('\n');
-  const xml = buildAdf({ dealer, customer: { name: b.customer_name, phone, email: b.customer_email }, vehicle, comments: commentParts, trade: { has_trade: b.has_trade, year: b.trade_year, make: b.trade_make, model: b.trade_model, description: b.trade_description }, timeframe: b.timeframe, call_id: b.call_id });
+  const tradeKnown = dealer.dealer_id !== 'classic-buick-gmc-arlington' || /^(true|false|yes|no|1|0)$/i.test(String(req.body?.has_trade));
+  const xml = buildAdf({ dealer, customer: { name: b.customer_name, phone, email: b.customer_email }, vehicle, comments: commentParts, trade: { known: tradeKnown, has_trade: b.has_trade, year: b.trade_year, make: b.trade_make, model: b.trade_model, description: b.trade_description }, timeframe: b.timeframe, call_id: b.call_id });
 
   const vehicleLabel = vehicle ? [vehicle.year, vehicle.make, vehicle.model, vehicle.trim].filter(Boolean).join(' ') : 'general sales inquiry';
-  const summaryBase = `Caller ${b.customer_name || 'unknown name'}, phone ${phone || 'unknown'}${b.customer_email ? ', email ' + b.customer_email : ''}. Interested in ${vehicleLabel}${vehicle?.stock ? ', stock ' + vehicle.stock : ''}${vehicle?.condition ? ' (' + vehicle.condition + ')' : ''}. ${b.has_trade ? 'Has a trade-in' + ([b.trade_year, b.trade_make, b.trade_model].filter(Boolean).length ? ': ' + [b.trade_year, b.trade_make, b.trade_model].filter(Boolean).join(' ') : '') + '.' : 'No trade-in.'}${b.timeframe ? ' Timeframe: ' + b.timeframe + '.' : ''}`;
+  const summaryBase = `Caller ${b.customer_name || 'unknown name'}, phone ${phone || 'unknown'}${b.customer_email ? ', email ' + b.customer_email : ''}. Interested in ${vehicleLabel}${vehicle?.stock ? ', stock ' + vehicle.stock : ''}${vehicle?.condition ? ' (' + vehicle.condition + ')' : ''}. ${b.has_trade ? 'Has a trade-in' + ([b.trade_year, b.trade_make, b.trade_model].filter(Boolean).length ? ': ' + [b.trade_year, b.trade_make, b.trade_model].filter(Boolean).join(' ') : '') + '.' : tradeKnown ? 'No trade-in.' : 'Trade-in not discussed.'}${b.timeframe ? ' Timeframe: ' + b.timeframe + '.' : ''}`;
 
   let to = dealer.adf_email;
   let mode = 'live';
@@ -405,7 +406,7 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
 app.post('/adf/preview', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   const b = LeadSchema.parse(req.body || {});
-  const xml = buildAdf({ dealer, customer: { name: b.customer_name, phone: b.customer_phone || b.from, email: b.customer_email }, vehicle: b.vehicle_model ? { vin: b.vehicle_vin, stock: b.vehicle_stock, year: b.vehicle_year, make: b.vehicle_make || dealer.brand, model: b.vehicle_model, trim: b.vehicle_trim, condition: b.vehicle_condition, exterior_color: b.vehicle_color, price: b.vehicle_price, price_type: 'listed' } : null, comments: b.comments, trade: { has_trade: b.has_trade, year: b.trade_year, make: b.trade_make, model: b.trade_model, description: b.trade_description }, timeframe: b.timeframe, call_id: b.call_id });
+  const xml = buildAdf({ dealer, customer: { name: b.customer_name, phone: b.customer_phone || b.from, email: b.customer_email }, vehicle: b.vehicle_model ? { vin: b.vehicle_vin, stock: b.vehicle_stock, year: b.vehicle_year, make: b.vehicle_make || (dealer.dealer_id === 'classic-buick-gmc-arlington' ? '' : dealer.brand), model: b.vehicle_model, trim: b.vehicle_trim, condition: b.vehicle_condition, exterior_color: b.vehicle_color, price: b.vehicle_price, price_type: 'listed' } : null, comments: b.comments, trade: { has_trade: b.has_trade, year: b.trade_year, make: b.trade_make, model: b.trade_model, description: b.trade_description }, timeframe: b.timeframe, call_id: b.call_id });
   res.type('application/xml').send(xml);
 });
 app.get('/inventory/status', requireAuth, (_req, res) => {

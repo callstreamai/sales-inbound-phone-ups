@@ -50,6 +50,7 @@ test('Classic remains test-only with shared live mode and inventory stays dealer
     assert.equal(emails[0].body.bcc, undefined);
     assert.equal(emails[0].headers['Idempotency-Key'], `safe:${classic}:same-call`);
     assert.match(first.message, /test inbox/);
+    assert.match(emails[0].body.text, /Trade-in: not discussed/);
     const other = await post('/lead/submit', { ...body, dealer_id: balise });
     assert.equal(other.status, 'dealer_adf_email_missing');
     assert.equal(other.duplicate, undefined);

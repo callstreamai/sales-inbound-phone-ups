@@ -113,6 +113,7 @@
     "srp": {
       "new": "/searchnew.aspx?pn=96",
       "used": "/searchused.aspx?pn=96"
-    }
+    },
+    "capture_network_idle_timeout_ms": 5000
   }
 ]
