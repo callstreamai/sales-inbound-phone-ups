@@ -28,7 +28,7 @@ const digits = (s) => String(s || '').replace(/\D/g, '').slice(-10);
 export function findDealer({ dealer_id, to } = {}) {
   if (dealer_id) {
     const d = dealers.find((x) => x.dealer_id === dealer_id);
-    if (d) return d;
+    return d || null;
   }
   if (to) {
     const t = digits(to);

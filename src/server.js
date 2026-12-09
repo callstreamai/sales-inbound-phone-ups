@@ -89,7 +89,7 @@ const flatVehicle = (v, prefix) => (v ? {
 app.get('/', (_req, res) => res.json({ service: SERVICE, ok: true }));
 app.get('/health', (_req, res) => res.json({
   ok: true, service: SERVICE, lead_mode: LEAD_MODE, resendConfigured: Boolean(process.env.RESEND_API_KEY && process.env.LEAD_FROM_EMAIL),
-  browserlessConfigured: Boolean(process.env.BROWSERLESS_API_KEY), dealers: allDealers().map((d) => d.dealer_id), inventory: cacheSummary(),
+  browserlessConfigured: Boolean(process.env.BROWSERLESS_API_KEY), dealers: allDealers().map((d) => d.dealer_id), dealer_lead_modes: Object.fromEntries(allDealers().map(d => [d.dealer_id, LEAD_MODE !== 'live' || d.lead_mode === 'safe' ? 'safe' : 'live'])), inventory: cacheSummary(),
 }));
 
 // Called at the top of the call: who is this dealer, is sales open, is inventory loaded.
@@ -99,7 +99,7 @@ app.post('/call/start', requireAuth, (req, res) => {
   const counts = { new: 0, used: 0 };
   for (const v of snap.vehicles) counts[v.condition === 'new' ? 'new' : 'used']++;
   res.json({
-    success: true, dealer_id: dealer.dealer_id, dealer_name: dealer.name, caller_ani_last4: callerAni(req.body?.from).slice(-4), brand: dealer.brand || '', dealer_address: dealer.address || '',
+    success: true, lead_mode: LEAD_MODE !== 'live' || dealer.lead_mode === 'safe' ? 'safe' : 'live', dealer_id: dealer.dealer_id, dealer_name: dealer.name, caller_ani_last4: callerAni(req.body?.from).slice(-4), brand: dealer.brand || '', dealer_address: dealer.address || '',
     sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', service_phone: dealer.service_phone || '', parts_phone: dealer.parts_phone || '',
     ...salesStatus(dealer), inventory_ready: snap.vehicles.length > 0, new_count: counts.new, used_count: counts.used, inventory_as_of: snap.refreshed_at || '',
   });
@@ -145,7 +145,7 @@ app.post('/vehicle/answer', requireAuth, async (req, res) => {
   const material = unitMaterialAnswer(question, facts);
   if (material) {
     if (material.needs_exact_listing) {
-      const dealer = resolveDealer(req, res); if (!dealer) return;
+      const dealer = resolveDealer({ body: { ...req.body, dealer_id: req.body?.dealer_id || 'balise-toyota-warwick' } }, res); if (!dealer) return;
       const record = findByStockOrVin(getSnapshot(dealer.dealer_id).vehicles, { stock: material.needs_exact_listing });
       const verified = await exactListingSeatMaterial(dealer, record);
       delete material.needs_exact_listing;
@@ -365,7 +365,8 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
       return res.json({ success: false, lead_sent: false, status: 'callback_phone_unverified' });
     }
   }
-  if (b.call_id && sentLeads.has(b.call_id)) return res.json({ ...sentLeads.get(b.call_id), duplicate: true });
+  const leadKey = b.call_id ? `${dealer.dealer_id}:${b.call_id}` : '';
+  if (leadKey && sentLeads.has(leadKey)) return res.json({ ...sentLeads.get(leadKey), duplicate: true });
   const phone = b.customer_phone || b.from;
   const status = salesStatus(dealer);
   // Prefer the cached record for the chosen unit so the ADF carries the exact VIN/stock/price.
@@ -382,21 +383,21 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
 
   let to = dealer.adf_email;
   let mode = 'live';
-  if (LEAD_MODE !== 'live') { to = SAFE_LEAD_EMAIL; mode = 'safe'; }
+  if (LEAD_MODE !== 'live' || dealer.lead_mode === 'safe') { to = SAFE_LEAD_EMAIL; mode = 'safe'; }
   let result;
   if (!to) {
     result = { ok: false, status: mode === 'safe' ? 'safe_mode_no_test_inbox' : 'dealer_adf_email_missing', error: mode === 'safe' ? 'SAFE_LEAD_EMAIL is not set' : `No adf_email configured for ${dealer.dealer_id}` };
   } else {
-    result = await sendAdfEmail({ to, subject: `ADF Lead: ${vehicleLabel} - ${b.customer_name || 'Phone up'}${mode === 'safe' ? ' [TEST]' : ''}`, text: xml, bcc: LEAD_ARCHIVE_BCC || undefined, tags: [{ name: 'dealer', value: dealer.dealer_id.replace(/[^a-z0-9_-]/gi, '_') }, { name: 'mode', value: mode }] });
+    result = await sendAdfEmail({ to, subject: `ADF Lead: ${vehicleLabel} - ${b.customer_name || 'Phone up'}${mode === 'safe' ? ' [TEST]' : ''}`, text: xml, bcc: mode === 'live' ? LEAD_ARCHIVE_BCC || undefined : undefined, idempotencyKey: leadKey ? `${mode}:${leadKey}` : undefined, tags: [{ name: 'dealer', value: dealer.dealer_id.replace(/[^a-z0-9_-]/gi, '_') }, { name: 'mode', value: mode }] });
   }
   const response = {
     success: result.ok, lead_sent: result.ok, status: result.ok ? (mode === 'safe' ? 'sent_test_inbox' : 'sent') : result.status, lead_mode: mode, lead_id: result.id || '',
-    message: result.ok ? 'Lead delivered to the dealer CRM.' : (result.error || 'Lead was not sent.'),
-    transfer_summary: `${summaryBase} ${result.ok ? 'An ADF lead has been sent to the CRM.' : 'NO lead was created in the CRM; please capture the details manually.'}`,
+    message: result.ok ? (mode === 'safe' ? 'Test lead delivered to the test inbox.' : 'Lead accepted for delivery to the dealer CRM.') : (result.error || 'Lead was not sent.'),
+    transfer_summary: `${summaryBase} ${result.ok ? (mode === 'safe' ? 'A test lead was accepted by the test inbox delivery service.' : 'An ADF lead was accepted for CRM email delivery.') : 'Lead delivery failed; please capture the details manually.'}`,
     ...status, sales_transfer_number: dealer.sales_transfer_number || dealer.sales_phone || '', vehicle_label: vehicleLabel,
   };
   console.log(JSON.stringify({ event: 'lead_submit', dealer_id: dealer.dealer_id, call_id: b.call_id || null, mode, ok: result.ok, status: response.status, resend_id: result.id || null, error: result.error || null }));
-  if (b.call_id && result.ok) sentLeads.set(b.call_id, response);
+  if (leadKey && result.ok) sentLeads.set(leadKey, response);
   res.json(response);
 });
 

@@ -59,5 +59,56 @@
     },
     "collision_phone": "+14017858906",
     "hours_source": "https://www.balisetoyotaofwarwick.com/aboutus.aspx (checked 2026-09-29)"
+  },
+  {
+    "dealer_id": "classic-buick-gmc-arlington",
+    "name": "Classic Buick GMC Arlington",
+    "brand": "Buick GMC",
+    "platform": "dealeron",
+    "website": "https://www.classicarlington.com",
+    "timezone": "America/Chicago",
+    "address": "1400 East I-20, Arlington, TX 76018",
+    "inbound_numbers": [],
+    "sales_phone": "+18173856156",
+    "service_phone": "+18173856398",
+    "parts_phone": "+18173753060",
+    "adf_email": "",
+    "lead_mode": "safe",
+    "sales_hours": {
+      "mon": [
+        "08:30",
+        "19:00"
+      ],
+      "tue": [
+        "08:30",
+        "19:00"
+      ],
+      "wed": [
+        "08:30",
+        "19:00"
+      ],
+      "thu": [
+        "08:30",
+        "19:00"
+      ],
+      "fri": [
+        "08:30",
+        "19:00"
+      ],
+      "sat": [
+        "08:30",
+        "19:00"
+      ]
+    },
+    "live_check_url": "https://www.classicarlington.com/sitemap.aspx",
+    "direct_sources": {
+      "new": [
+        "https://www.classicarlington.com/api/vhcliaa/vehicle-pages/cosmos/srp/vehicles/5089/2908332"
+      ],
+      "used": [
+        "https://www.classicarlington.com/api/vhcliaa/vehicle-pages/cosmos/srp/vehicles/5089/2908367"
+      ]
+    },
+    "max_pages": 100
   }
 ]

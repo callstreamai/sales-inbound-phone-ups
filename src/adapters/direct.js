@@ -30,12 +30,14 @@ export async function captureDirect(dealer, sourcesByCondition) {
     for (let i = 0; i < maxPages; i++) {
       const url = new URL(base);
       if (i > 0) url.searchParams.set(pagination.param, String(pagination.mode === 'offset' ? pagination.start + i * perPage : pagination.start + i));
-      const found = extractVehicles(await getJson(url.toString(), timeoutMs), { condition, baseUrl: dealer.website });
+      const payload = await getJson(url.toString(), timeoutMs);
+      const totalPages = Number(payload.Paging?.PaginationDataModel?.TotalPages);
+      const found = extractVehicles(payload, { condition, baseUrl: dealer.website });
       if (i === 0) { perPage = found.length; if (!perPage) throw new Error(`direct ${condition} page 1 returned no vehicles`); }
       let added = 0;
       for (const v of found) if (!all.has(v.vin)) { all.set(v.vin, v); added++; }
       pages.push({ url: url.toString(), found: found.length, added });
-      if (!added) break;
+      if (!added || (totalPages > 0 && i + 1 >= totalPages)) break;
     }
     result.vehicles.push(...all.values());
     result.diagnostics[condition] = { count: all.size, pages, sources: [base] };
