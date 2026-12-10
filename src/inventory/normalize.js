@@ -181,6 +181,7 @@ export function toVehicle(obj, { condition, baseUrl } = {}) {
     in_transit: transit === true || /^(true|yes|1)$/i.test(str(transit)),
     price,
     price_type,
+    msrp: prices(obj).find(p => /^(msrp|tsrp|manufacturer.?s? suggested retail price)$/.test(p.key))?.n || null,
     url,
     features: [...new Set(features(obj))].slice(0, 25),
   };

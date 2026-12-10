@@ -74,3 +74,30 @@ export function unitMaterialAnswer(question, facts) {
   else answer = 'That vehicle’s listing does not specify the seating material, so I cannot confirm genuine leather from it. Sales can check the exact upholstery for that stock number.';
   return { success: true, status: 'answered', helper_answer: answer, helper_sales_note: `Upholstery question for stock ${u.stock}; answered only from that unit's interior description.`, helper_source: 'verified_unit_facts', ...(!/softex|fabric|cloth|leather/i.test(material) || /leatherette|synthetic|faux/i.test(material) ? { needs_exact_listing: u.stock } : {}) };
 }
+
+// Answer already-returned unit facts without an external generative helper.
+export function unitKnownAnswer(question, facts) {
+ const interior = /\b(interior|inside)\b/i.test(question) && /color|black|white|brown|tan|gray|grey|beige/i.test(question);
+ const msrp = /\bmsrp\b|sticker price|manufacturer.*suggested/i.test(question);
+ if (!interior && !msrp) return null;
+ const units = (facts.units || []).filter(u => u?.stock);
+ let u = units.find(u => question.toLowerCase().includes(String(u.stock).toLowerCase()));
+ if (!u && Number(facts.selected_slot)) u = units.find(u => Number(u.slot) === Number(facts.selected_slot));
+ if (!u && units.length === 1) u = units[0];
+ if (!u) return {success:true,status:'clarify_unit',helper_answer:'Which listed vehicle do you mean?',helper_source:'verified_unit_facts'};
+ let answer;
+ if (interior) answer = u.interior && !String(u.interior).includes('{{') ? `The listing specifies ${cleanInventoryText(u.interior)} for the interior.` : 'The interior color is not specified in this listing.';
+ if (msrp) {
+   const amount=Number(u.msrp);
+   answer=amount>0 ? `The listed MSRP is ${amount.toLocaleString('en-US')} dollars.` : 'I do not have a verified MSRP for that unit. Its advertised selling price is separate from MSRP.';
+ }
+ return {success:true,status:'answered',helper_answer:answer,helper_source:'verified_unit_facts',helper_sales_note:`Answered from stock ${u.stock}.`};
+}
+
+export function classicTruckAnswer(question) {
+ let answer='';
+ if (/\bslt\b/i.test(question) && /\bdenali\b/i.test(question) && /compare|difference|versus|\bvs\b|between/i.test(question))
+  answer='For the 2026 Sierra 1500, SLT includes a 5.3L V8 and power front seats, while Denali adds a more luxurious cabin with wood and aluminum trim, perforated-leather seating surfaces and 12-way power front seats. Those are model-level differences; we should check the exact listing for its equipment.';
+ if (!answer) return null;
+ return {success:true,status:'answered',helper_answer:answer,helper_source:'verified_gmc_2026_guidance',helper_sales_note:'Sources checked 2026-12-10: gmc.com/trucks/previous-year/sierra/1500/sle-elevation-slt and /denali. Not proof of individual unit options.'};
+}

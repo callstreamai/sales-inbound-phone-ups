@@ -43,6 +43,7 @@ function bodyStyleMatch(vehicle, requested) {
   const wanted = norm(requested);
   const suvAlias = /^(?:suv|sport utility(?: vehicle)?)$/;
   if (suvAlias.test(wanted)) return suvAlias.test(body) ? 1 : -1;
+  if (/^(truck|pickup|pickup truck)$/.test(wanted)) return /\b(truck|pickup|crew cab|double cab|regular cab|extended cab|supercrew|supercab)\b/.test(body) ? 1 : -1;
   const sedanAlias = /^(?:sedan|4\s*(?:dr|door) (?:car|sedan)|four door (?:car|sedan))$/;
   if (!sedanAlias.test(wanted)) return textMatch(`${body} ${model}`, wanted);
   if (/\b(?:hatchback|liftback|wagon|coupe|convertible|sport utility|suv|truck)\b/.test(`${body} ${model}`)) return -1;
@@ -135,9 +136,15 @@ export function searchVehicles(vehicles, q) {
       const hay = norm(`${v.fuel} ${v.model} ${v.engine}`);
       if (!/electric|\bbev\b|\bbz(?:4x)?\b/.test(hay) || /hybrid|plug|phev/.test(hay)) continue;
     }
+    const fuel = norm(`${v.fuel} ${v.engine}`);
+    if (/^(gas|gasoline|petrol|regular gas)$/.test(norm(q.fuel_type)) && (!/gas|petrol/.test(fuel) || /diesel|hybrid|electric/.test(fuel))) continue;
+    if (/^(diesel|diesel fuel)$/.test(norm(q.fuel_type)) && !/diesel/.test(fuel)) continue;
+    if (q.upholstery && !upholsteryMatches(v.interior_color, q.upholstery)) continue;
+    if (q.interior_color && !textMatch(v.interior_color, q.interior_color)) continue;
+    if (q.interior_color && textMatch(v.interior_color, q.interior_color) < 0) continue;
     if (q.fuel_type) { const hay = norm(`${v.fuel} ${v.model} ${v.trim} ${v.engine}`); const isHybrid = /hybrid|plug|phev|electric|\bev\b|i force max/.test(hay); if (wantHybrid ? isHybrid : true) score += wantHybrid ? 6 : 0; else notes.push('fuel_miss'); }
-    if (q.body_style) { const m = bodyStyleMatch(v, q.body_style); if (m > 0) score += 3; else if (m < 0) notes.push('body_miss'); }
-    if (q.color) { const m = colorMatches(v.exterior_color, q.color, v.make) ? 1 : -1; if (m > 0) score += 4; else notes.push('color_miss'); }
+    if (q.body_style) { const m = bodyStyleMatch(v, q.body_style); if (m > 0) score += 3; else if (m < 0) { if (q.strict_preferences) continue; notes.push('body_miss'); } }
+    if (q.color) { const m = colorMatches(v.exterior_color, q.color, v.make) ? 1 : -1; if (m > 0) score += 4; else { if (q.strict_preferences) continue; notes.push('color_miss'); } }
     if (q.max_price && !v.price) continue; // Unknown selling price cannot establish a budget match.
     if (q.max_price && v.price) { if (q.under_price ? v.price < Number(q.max_price) : v.price <= Number(q.max_price)) score += 3; else if (!q.hard_limits && v.price <= Number(q.max_price) * 1.08) { score -= 2; notes.push('slightly_over_budget'); } else continue; }
     const mileageLimit = q.max_mileage || (v.condition !== 'new' && q.max_used_mileage);
@@ -151,6 +158,16 @@ export function searchVehicles(vehicles, q) {
   const clean = scored.filter((s) => !s.notes.length);
   const ordered = clean.length ? clean : scored;
   return { matches: ordered.map((s) => s.v), notes: ordered.slice(0, 3).map((s) => s.notes), relaxed: !clean.length && scored.length > 0, exact_count: clean.length };
+}
+
+export function upholsteryMatches(description, requested) {
+ const text = norm(description), want = norm(requested);
+ if (!text) return false;
+ if (/leather/.test(want) && !/synthetic|faux|leatherette/.test(want))
+   return /leather/.test(text) && !/leatherette|synthetic|faux|softex|cloth|fabric/.test(text);
+ if (/cloth|fabric/.test(want)) return /cloth|fabric/.test(text);
+ if (/synthetic|faux|leatherette|softex/.test(want)) return /synthetic|faux|leatherette|softex/.test(text);
+ return textMatch(text, want) > 0;
 }
 
 // Match generic caller colors to verified Toyota marketing names; exact color

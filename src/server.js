@@ -1,4 +1,4 @@
-import { exactListingSeatMaterial, unitMaterialAnswer } from './inventory/vehicleAnswer.js';
+import { exactListingSeatMaterial, unitMaterialAnswer, unitKnownAnswer, classicTruckAnswer } from './inventory/vehicleAnswer.js';
 import { currentLeaseOffers, speakLeaseOffers, startLeaseOffersRefresh, withinMonthlyLeaseBudget } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
 import express from 'express';
@@ -51,10 +51,11 @@ function selectedCorollaVariant(value) {
 const DealerRef = { dealer_id: optStr, to: optStr, call_id: optStr };
 const SearchSchema = z.object({
   ...DealerRef,
+  requested_model: optStr, price_comparison: optBool,
   models: z.array(z.string().trim().min(1).max(100)).max(8).nullish().transform(v => v || []),
   condition: optStr, year: optNum, min_year: optNum, max_year: optNum, exact_identifier_only: optBool, make: optStr, model: optStr, trim: optStr, fuel_type: optStr,
   hard_limits: optBool, under_price: optBool, under_mileage: optBool, under_used_mileage: optBool,
-  body_style: optStr, color: optStr, max_price: optNum, max_mileage: optNum, max_used_mileage: optNum, stock: optStr, vin: optStr, vehicle_interest_text: optStr,
+  body_style: optStr, color: optStr, upholstery: optStr, interior_color: optStr, max_price: optNum, max_mileage: optNum, max_used_mileage: optNum, stock: optStr, vin: optStr, vehicle_interest_text: optStr,
 });
 const VehicleSchema = z.object({ ...DealerRef, stock: optStr, vin: optStr });
 const LeadSchema = z.object({
@@ -79,12 +80,13 @@ const flatVehicle = (v, prefix) => (v ? {
   [`${prefix}_vin`]: v.vin, [`${prefix}_stock`]: v.stock, [`${prefix}_year`]: String(v.year), [`${prefix}_make`]: v.make,
   [`${prefix}_model`]: v.model, [`${prefix}_trim`]: v.trim, [`${prefix}_condition`]: v.condition, [`${prefix}_color`]: cleanInventoryText(v.exterior_color),
   [`${prefix}_mileage`]: v.mileage != null ? String(v.mileage) : '', [`${prefix}_price`]: v.price ? String(v.price) : '',
+  [`${prefix}_msrp`]: v.msrp ? String(v.msrp) : '',
   [`${prefix}_price_spoken`]: v.price ? spokenPrice(v.price) : '', [`${prefix}_price_type`]: v.price_type || '',
   [`${prefix}_in_transit`]: String(Boolean(v.in_transit)), [`${prefix}_in_production`]: String(Boolean(v.in_production)), [`${prefix}_url`]: v.url, [`${prefix}_spoken`]: spokenVehicle(v),
   [`${prefix}_interior`]: v.interior_color || '', [`${prefix}_drivetrain`]: v.drivetrain || '', [`${prefix}_engine`]: v.engine || '',
   [`${prefix}_transmission`]: v.transmission || '', [`${prefix}_fuel`]: v.fuel || '', [`${prefix}_body`]: v.body || '',
   [`${prefix}_features`]: (v.features || []).slice(0, 12).join(', '), [`${prefix}_details_spoken`]: spokenDetails(v),
-} : Object.fromEntries(['vin','stock','year','make','model','trim','condition','color','mileage','price','price_spoken','price_type','in_transit','in_production','url','spoken','interior','drivetrain','engine','transmission','fuel','body','features','details_spoken'].map(field => [`${prefix}_${field}`, ''])));
+} : Object.fromEntries(['vin','stock','year','make','model','trim','condition','color','mileage','price','msrp','price_spoken','price_type','in_transit','in_production','url','spoken','interior','drivetrain','engine','transmission','fuel','body','features','details_spoken'].map(field => [`${prefix}_${field}`, ''])));
 
 app.get('/', (_req, res) => res.json({ service: SERVICE, ok: true }));
 app.get('/health', (_req, res) => res.json({
@@ -142,6 +144,10 @@ app.post('/vehicle/answer', requireAuth, async (req, res) => {
   if (typeof question !== 'string' || !question.trim() || question.length > 3000 || !facts || typeof facts !== 'object' || !Array.isArray(facts.units) || facts.units.length > 3 || JSON.stringify(facts).length > 16000) {
     return res.status(400).json({ success: false, status: 'invalid_question' });
   }
+  const guidance = req.body.dealer_id === 'classic-buick-gmc-arlington' ? classicTruckAnswer(question) : null;
+  if (guidance) return res.json(guidance);
+  const known = unitKnownAnswer(question, facts);
+  if (known) return res.json(known);
   const material = unitMaterialAnswer(question, facts);
   if (material) {
     if (material.needs_exact_listing) {
@@ -175,6 +181,8 @@ app.post('/vehicle/answer', requireAuth, async (req, res) => {
 app.post('/inventory/search', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   const q = SearchSchema.parse(req.body || {});
+  q.strict_preferences = dealer.dealer_id === 'classic-buick-gmc-arlington';
+  q.model = q.requested_model || q.model;
   const variant = selectedCorollaVariant(req.body?.corolla_variant);
   if (!q.stock && !q.vin) {
     if (!variant && optBool.parse(req.body?.corolla_variant_needed)) {
@@ -204,7 +212,7 @@ app.post('/inventory/search', requireAuth, (req, res) => {
   if (q.exact_identifier_only || q.stock || q.vin || models.length <= 1) {
     payload = searchPayload(snap, { ...q, model: models[0] || '' });
   } else {
-    const groups = models.map(model => ({ model, ...searchPayload(snap, { ...q, model }) }));
+    const groups = models.map(model => ({ ...searchPayload(snap, { ...q, model }), model }));
     // Round-robin the existing three slots; all groups remain available below.
     const shortlist = [];
     const seen = new Set();
@@ -245,6 +253,12 @@ app.post('/inventory/search', requireAuth, (req, res) => {
       broadened_note: groups.filter(g => g.broadened_note).map(g => `${g.model}: ${g.broadened_note}`).join(' '),
     };
   }
+  const priceGroups = payload.model_results?.length ? payload.model_results : [payload];
+  payload.price_comparison_spoken = q.price_comparison ? priceGroups.map(g => {
+    const label = g.vehicle_model || g.model || q.model || 'that model';
+    return g.price_low_spoken ? `For ${label}, current ${q.condition || ''} listed prices run from ${g.price_low_spoken} to ${g.price_high_spoken}.` : `I have no verified current listing prices for ${label}.`;
+  }).join(' ') + ' These are advertised inventory prices, not base MSRP or an out-the-door quote.' : '';
+  if (q.price_comparison) {payload.results_spoken=payload.price_comparison_spoken;payload.inventory_intro_ready=false;}
   payload.multi_model ??= false;
   payload.requested_models ??= models;
   payload.model_results ??= [];
@@ -274,7 +288,7 @@ function searchPayload(snap, q) {
     : searchVehicles(snap.vehicles, { ...q, stock: '', vin: '' });
   let broadened = '';
   // Nothing matched: drop the narrowest preferences one at a time so the agent can offer the closest units.
-  if (!matches.length && !exactOnly) {
+  if (!matches.length && !exactOnly && !q.strict_preferences) {
     const relaxations = [['trim'], ['trim', 'color'], ['trim', 'color', 'year']];
     if (!q.hard_limits) relaxations.push(['trim', 'color', 'year', 'max_price'], ['trim', 'color', 'year', 'max_price', 'condition']);
     for (const drop of relaxations) {
@@ -312,7 +326,7 @@ function searchPayload(snap, q) {
     condition_comparison_spoken: comparison, new_match_count: newMatches.length, used_match_count: usedMatches.length,
     color_callback_eligible: q.condition === 'new' && Boolean(q.color) && relaxed && !broadened && notes.some(n => n.length === 1 && n[0] === 'color_miss'),
     inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
-    no_match_spoken: matches.length ? '' : (modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
+    no_match_spoken: matches.length ? '' : (q.strict_preferences && (q.upholstery || q.interior_color) ? `I found no confirmed match for all your requirements, including ${[q.upholstery ? q.upholstery + ' seating' : '', q.interior_color ? q.interior_color + ' interior' : ''].filter(Boolean).join(' and ')}. I have not relaxed your color, budget or seating requirement. Would you like to change one requirement?` : modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
     available_trims: f.trims.join(', '), available_colors: f.colors.map(color => spokenPaint(color, q.model)).join(', '), available_years: f.years.join(', '),
     price_low_spoken: f.price_low ? spokenPrice(f.price_low) : '', price_high_spoken: f.price_high ? spokenPrice(f.price_high) : '',
