@@ -50,7 +50,7 @@ async function capturePage(page, url, condition, baseUrl, sources, networkIdleTi
   page.on('response', onResponse);
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
-    await page.waitForLoadState('networkidle', { timeout: networkIdleTimeout }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: Math.min(networkIdleTimeout, 5000) }).catch(() => {});
     await page.waitForTimeout(SETTLE_MS);
   } finally {
     page.off('response', onResponse);
@@ -61,9 +61,12 @@ async function capturePage(page, url, condition, baseUrl, sources, networkIdleTi
     if (found.length) sources.add(p.url.split('?')[0]);
     for (const v of found) if (!vehicles.has(v.vin)) vehicles.set(v.vin, v);
   }
-  if (!vehicles.size) {
+  // A supplemental response can cover only a few VINs on a full results page.
+  // Keep the richer JSON record on overlaps and fill in missing page listings.
+  if (!vehicles.size || await page.locator('[data-vin]').count() > vehicles.size) {
+    const before = vehicles.size;
     for (const v of extractVehicles(await domVehicles(page), { condition, baseUrl })) if (!vehicles.has(v.vin)) vehicles.set(v.vin, v);
-    if (vehicles.size) sources.add('dom');
+    if (vehicles.size > before) sources.add('dom');
   }
   return [...vehicles.values()];
 }
