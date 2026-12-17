@@ -1,3 +1,4 @@
+import { incentives } from './inventory/incentives.js';
 import { exactListingSeatMaterial, unitMaterialAnswer, unitKnownAnswer, classicTruckAnswer } from './inventory/vehicleAnswer.js';
 import { currentLeaseOffers, speakLeaseOffers, startLeaseOffersRefresh, withinMonthlyLeaseBudget } from './inventory/specials.js';
 import { cleanInventoryText } from './inventory/text.js';
@@ -108,6 +109,15 @@ app.post('/call/start', requireAuth, (req, res) => {
 });
 
 // The dealer's published lease terms are separate from cached vehicle prices.
+app.post('/inventory/incentives', requireAuth, async (req, res) => {
+  const dealer = resolveDealer(req, res); if (!dealer) return;
+  try {
+    res.json(await incentives(dealer, clean(req.body?.model), clean(req.body?.year)));
+  } catch {
+    res.json({status:'unavailable', programs:[], incentive_facts:'', source_url:''});
+  }
+});
+
 app.post('/inventory/specials', requireAuth, (req, res) => {
   const dealer = resolveDealer(req, res); if (!dealer) return;
   if (!['balise-toyota-warwick', 'classic-buick-gmc-arlington'].includes(dealer.dealer_id) || clean(req.body?.kind) !== 'lease') {
