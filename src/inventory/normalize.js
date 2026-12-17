@@ -1,3 +1,4 @@
+import { classicPrice } from './classicPrice.js';
 import { cleanInventoryText } from './text.js';
 // Turns whatever JSON a dealer website loads into one common vehicle shape.
 // Platform-agnostic on purpose: it walks the payload looking for objects that carry a
@@ -150,7 +151,11 @@ export function toVehicle(obj, { condition, baseUrl } = {}) {
   const model = str(pick(f, FIELDS.model));
   if (!year || year < 1980 || year > 2100 || !model) return null;
   const resolvedCondition = conditionOf(f, condition);
-  const { price, price_type } = bestPrice(obj, resolvedCondition);
+  const classic = /^https?:\/\/(www\.)?classicarlington\.com\/?$/i.test(baseUrl);
+  const retail = classic ? classicPrice(obj) : null;
+  const { price, price_type } = classic
+    ? { price: retail, price_type: retail ? 'listed' : null }
+    : bestPrice(obj, resolvedCondition);
   let url = str(pick(f, FIELDS.url));
   if (url && baseUrl && url.startsWith('/')) url = baseUrl.replace(/\/$/, '') + url;
   const transit = pickFlag(f, FIELDS.in_transit);
