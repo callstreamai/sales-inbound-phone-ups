@@ -122,7 +122,14 @@ export async function captureDealer(dealer) {
           const cards = DisplayCards.filter(c => c.VehicleCard).map(({VehicleCard: v}) => {
             const fields = Object.entries(v).filter(([k,value]) =>
               typeof value !== 'object' || k === 'Features' || k === 'VehicleHighlightsModel');
-            return {VehicleCard: Object.fromEntries(fields)};
+            const card = Object.fromEntries(fields);
+            const tabs = v.WasabiVehiclePricingPanelViewModel?.PriceStakViewModel?.PriceStakTabsModel;
+            if (typeof tabs?.BuyContent === 'string' && location.hostname === 'www.classicarlington.com') {
+              card.WasabiVehiclePricingPanelViewModel = {PriceStakViewModel: {PriceStakTabsModel: {
+                Vin: tabs.Vin, BuyContent: tabs.BuyContent.replace(/<[^>]*>/g, ' ').slice(0, 4096)
+              }}};
+            }
+            return {VehicleCard: card};
           });
           return JSON.stringify({Paging:{PaginationDataModel:Paging.PaginationDataModel}, DisplayCards:cards});
         }, url);
