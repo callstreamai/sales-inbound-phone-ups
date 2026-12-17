@@ -201,6 +201,12 @@ app.post('/inventory/search', requireAuth, (req, res) => {
     if (variant) q.model = variant;
   }
   const snap = getSnapshot(dealer.dealer_id);
+  const staged = q.strict_preferences && req.body?.alternative_colors === true;
+  const colors = staged ? [...new Set((q.color || '').split(/[,;|/]|\bor\b/i).map(c=>c.trim()).filter(Boolean))] : [];
+  if (colors.length > 1 && !q.stock && !q.vin && !req.body?.interior_options) {
+    q.colorOptions = colors;
+  }
+  q.scopedRange = staged && q.price_comparison;
   if (req.body?.interior_options === true && snap.vehicles.length && q.model) {
     const pool = searchVehicles(snap.vehicles, { ...q, color: '' }).matches.filter(v =>
       (!q.year || Number(v.year) === q.year) && (!q.trim || clean(v.trim).toLowerCase() === q.trim.toLowerCase()));
@@ -321,7 +327,8 @@ function searchPayload(snap, q) {
   const comparison = !stockHit && !normalizeCondition(q.condition) && !relaxed
     ? `${groupSummary('New', newMatches)} ${groupSummary('Used', usedMatches)} These are listings, including any in-transit or in-production units, not confirmed on-lot availability.` : '';
   const modelPool = q.model ? searchVehicles(snap.vehicles, { condition: q.condition, make: q.make, model: q.model }).matches : matches;
-  const f = facets(modelPool);
+  const f = facets(q.scopedRange ? matches : modelPool);
+  const colorSummary = q.colorOptions && matches.length ? facets(matches).colors.join(', ') : '';
   const first = top[0];
   let opening = '';
   if (first && !relaxed && normalizeCondition(q.condition) !== 'either' && clean(q.condition) !== 'either') {
@@ -329,6 +336,9 @@ function searchPayload(snap, q) {
     const color = first.exterior_color ? ' in ' + spokenPaint(cleanInventoryText(first.exterior_color), first.model) : '';
     const timing = first.in_production ? ' It is still in production.' : first.in_transit ? ' It is in transit to the dealership.' : '';
     opening = (stockHit ? "I found that stock number. It's a " : "One match is a ") + label + color + '.' + timing + ' Would you like any details?';
+  }
+  if (colorSummary && !relaxed) {
+    opening = 'I see ' + matches.length + ' matching listings: ' + colorSummary + '. Would you like details on one of those colors?';
   }
   return {
     stock_queried: stockQueried, stock_found: Boolean(stockHit), stock_spoken: q.stock ? q.stock.toUpperCase().replace(/[^A-Z0-9]/g, '').split('').join(' ') : '',
@@ -338,7 +348,7 @@ function searchPayload(snap, q) {
     inventory_opening: opening, inventory_intro_ready: Boolean(opening), model_total: modelPool.length, results_spoken: spokenResults(top, matches.length, q, { relaxed }),
     no_match_spoken: matches.length ? '' : (q.strict_preferences && (q.upholstery || q.interior_color) ? `I found no confirmed match for all your requirements, including ${[q.upholstery ? q.upholstery + ' seating' : '', q.interior_color ? q.interior_color + ' interior' : ''].filter(Boolean).join(' and ')}. I have not relaxed your color, budget or seating requirement. Would you like to change one requirement?` : modelPool.length ? `I don't see one matching everything you asked for, but I do have ${modelPool.length} ${[q.make, q.model].filter(Boolean).join(' ')} listings.` : `I'm not seeing that in stock right now.`),
     relaxed_note: broadened || (relaxed ? `These are alternatives, not exact matches. Unmet requirements: ${[...new Set(notes.flat())].map(n => ({ color_miss: 'exterior color', year_near: 'model year', trim_miss: 'trim', fuel_miss: 'fuel type', body_miss: 'body style', slightly_over_budget: 'budget' }[n] || n)).join(', ')}.` : ''),
-    available_trims: f.trims.join(', '), available_colors: f.colors.map(color => spokenPaint(color, q.model)).join(', '), available_years: f.years.join(', '),
+    available_trims: f.trims.join(', '), available_colors: colorSummary || f.colors.map(color => spokenPaint(color, q.model)).join(', '), available_years: f.years.join(', '),
     price_low_spoken: f.price_low ? spokenPrice(f.price_low) : '', price_high_spoken: f.price_high ? spokenPrice(f.price_high) : '',
     inventory_as_of: snap.refreshed_at, ...flatVehicle(top[0], 'vehicle'), ...flatVehicle(top[0], 'vehicle_1'), ...flatVehicle(top[1], 'vehicle_2'), ...flatVehicle(top[2], 'vehicle_3'),
   };

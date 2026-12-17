@@ -144,7 +144,7 @@ export function searchVehicles(vehicles, q) {
     if (q.interior_color && textMatch(v.interior_color, q.interior_color) < 0) continue;
     if (q.fuel_type) { const hay = norm(`${v.fuel} ${v.model} ${v.trim} ${v.engine}`); const isHybrid = /hybrid|plug|phev|electric|\bev\b|i force max/.test(hay); if (wantHybrid ? isHybrid : true) score += wantHybrid ? 6 : 0; else notes.push('fuel_miss'); }
     if (q.body_style) { const m = bodyStyleMatch(v, q.body_style); if (m > 0) score += 3; else if (m < 0) { if (q.strict_preferences) continue; notes.push('body_miss'); } }
-    if (q.color) { const m = colorMatches(v.exterior_color, q.color, v.make) ? 1 : -1; if (m > 0) score += 4; else { if (q.strict_preferences) continue; notes.push('color_miss'); } }
+    if (q.color) { const m = (q.colorOptions || [q.color]).some(color => colorMatches(v.exterior_color, color, v.make)) ? 1 : -1; if (m > 0) score += 4; else { if (q.strict_preferences) continue; notes.push('color_miss'); } }
     if (q.max_price && !v.price) continue; // Unknown selling price cannot establish a budget match.
     if (q.max_price && v.price) { if (q.under_price ? v.price < Number(q.max_price) : v.price <= Number(q.max_price)) score += 3; else if (!q.hard_limits && v.price <= Number(q.max_price) * 1.08) { score -= 2; notes.push('slightly_over_budget'); } else continue; }
     const mileageLimit = q.max_mileage || (v.condition !== 'new' && q.max_used_mileage);
