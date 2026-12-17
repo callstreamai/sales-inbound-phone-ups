@@ -18,7 +18,7 @@ async function getJson(url, timeoutMs) {
   } finally { clearTimeout(t); }
 }
 
-export async function captureDirect(dealer, sourcesByCondition) {
+export async function captureDirect(dealer, sourcesByCondition, read = getJson) {
   const { pagination, maxPages } = platformFor(dealer);
   const timeoutMs = Number(process.env.DIRECT_TIMEOUT_MS || 12000);
   const started = Date.now();
@@ -26,24 +26,44 @@ export async function captureDirect(dealer, sourcesByCondition) {
   for (const condition of ['new', 'used']) {
     const base = (sourcesByCondition[condition] || [])[0];
     if (!base) throw new Error(`no direct source for ${condition}`);
-    const all = new Map(); const pages = []; let perPage = 0;
+    const published = new Set(); const all = new Map(); const pages = []; let perPage = 0, expected = null;
     for (let i = 0; i < maxPages; i++) {
       const url = new URL(base);
       if (i > 0) url.searchParams.set(pagination.param, String(pagination.mode === 'offset' ? pagination.start + i * perPage : pagination.start + i));
-      const payload = await getJson(url.toString(), timeoutMs);
-      const totalPages = Number(payload.Paging?.PaginationDataModel?.TotalPages);
+      const payload = await read(url.toString(), timeoutMs);
+      const meta = payload.Paging?.PaginationDataModel;
+      const totalPages = Number(meta?.TotalPages);
+      if (dealer.platform === 'dealeron') {
+        const count = Number(meta?.TotalCount), size = Number(meta?.PageSize);
+        if (!Number.isInteger(count) || count <= 0 || !Number.isInteger(size) || size <= 0 ||
+            Number(meta.PageNumber) !== i + 1 || Math.ceil(count / size) !== totalPages ||
+            totalPages > maxPages || (expected !== null && expected !== count)) {
+          throw Error('Inconsistent ' + condition + ' inventory pagination on page ' + (i + 1));
+        }
+        expected = count;
+        for (const card of payload.DisplayCards || []) {
+          const vin = card.VehicleCard?.VehicleVin;
+          if (vin) published.add(String(vin).trim().toUpperCase());
+        }
+      }
       const found = extractVehicles(payload, { condition, baseUrl: dealer.website });
       if (i === 0) { perPage = found.length; if (!perPage) throw new Error(`direct ${condition} page 1 returned no vehicles`); }
       let added = 0;
       for (const v of found) if (!all.has(v.vin)) { all.set(v.vin, v); added++; }
+      if (expected !== null && (published.size !== Math.min(expected, (i + 1) * Number(meta.PageSize)) ||
+          all.size < published.size * 0.9 || [...published].some(v => /^[A-HJ-NPR-Z0-9]{17}$/.test(v) && !all.has(v)))) {
+        throw Error('Incomplete ' + condition + ' inventory on page ' + (i + 1) + ': ' + all.size + ' unique VINs of ' + expected);
+      }
       pages.push({ url: url.toString(), found: found.length, added });
       if (!added || (totalPages > 0 && i + 1 >= totalPages)) break;
     }
+    if (expected !== null && published.size !== expected) throw Error('Incomplete ' + condition + ' inventory');
     result.vehicles.push(...all.values());
-    result.diagnostics[condition] = { count: all.size, pages, sources: [base] };
+    result.diagnostics[condition] = { count: all.size, expected, excluded: published.size - all.size, pages, sources: [base] };
   }
   const byVin = new Map();
   for (const v of result.vehicles) if (!byVin.has(v.vin)) byVin.set(v.vin, v);
+  if (dealer.platform === 'dealeron' && result.vehicles.length !== byVin.size) throw Error('Overlapping new and used inventory');
   result.vehicles = [...byVin.values()];
   result.diagnostics.elapsed_ms = Date.now() - started;
   return result;

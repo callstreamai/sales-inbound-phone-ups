@@ -1,6 +1,7 @@
 // Browserless capture engine. Loads a dealer's search results pages in a real browser,
 // listens to the JSON the page itself fetches, and extracts vehicles from it. This runs
 // only in the background cache refresh, never while a caller is waiting.
+import { captureDirect } from './direct.js';
 import { chromium } from 'playwright-core';
 import { extractVehicles } from '../inventory/normalize.js';
 import { platformFor, pageUrl } from './platforms.js';
@@ -105,6 +106,23 @@ export async function captureDealer(dealer) {
   const started = Date.now();
   const browser = await chromium.connectOverCDP(wsEndpoint(), { timeout: NAV_TIMEOUT_MS });
   try {
+    // Await each complete DealerOn response. A rendered page or network-idle
+    // event can precede the multi-megabyte response body arriving over CDP.
+    if (dealer.platform === 'dealeron' && dealer.direct_sources) {
+      const page = await browser.newPage();
+      await page.goto(new URL('/robots.txt', dealer.website).href, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+      const result = await captureDirect(dealer, dealer.direct_sources, async url => {
+        if (new URL(url).origin !== new URL(dealer.website).origin) throw Error('Unexpected inventory origin');
+        const body = await page.evaluate(async href => {
+          const r = await fetch(href, {signal: AbortSignal.timeout(25000), redirect:'error', headers:{Accept:'application/json'}});
+          if (!r.ok) throw Error('Inventory HTTP ' + r.status);
+          return await r.text();
+        }, url);
+        return JSON.parse(body);
+      });
+      result.diagnostics.mode = 'browserless-json';
+      return result;
+    }
     const result = { vehicles: [], diagnostics: {} };
     for (const condition of ['new', 'used']) {
       const r = await captureCondition(browser, dealer, condition);

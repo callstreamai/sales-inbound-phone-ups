@@ -15,10 +15,16 @@ async function capture(dealer) {
     try { return await captureDirect(dealer, known); }
     catch (err) { console.warn(JSON.stringify({ event: 'inventory_direct_failed', dealer_id: dealer.dealer_id, error: err?.message || String(err) })); }
   }
-  const r = await captureDealer(dealer);
+  let r;
+  try { r = await captureDealer(dealer); }
+  catch (error) {
+    if (dealer.platform !== 'dealeron' || !dealer.direct_sources) throw error;
+    console.warn(JSON.stringify({event:'inventory_retry', dealer_id:dealer.dealer_id, reason:error.message}));
+    r = await captureDealer(dealer);
+  }
   const learned = { new: r.diagnostics.new?.sources || [], used: r.diagnostics.used?.sources || [] };
   if (learned.new.length && learned.used.length && !learned.new.includes('dom') && !learned.used.includes('dom')) sources.set(dealer.dealer_id, learned);
-  r.diagnostics.mode = 'browserless';
+  r.diagnostics.mode ??= 'browserless';
   return r;
 }
 
@@ -58,7 +64,7 @@ export async function refreshDealer(dealer) {
 }
 
 export async function refreshAll() {
-  for (const d of allDealers()) await refreshDealer(d);
+  await Promise.all(allDealers().map(refreshDealer));
 }
 
 export function startScheduler() {
