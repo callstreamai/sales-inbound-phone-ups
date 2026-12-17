@@ -116,9 +116,20 @@ export async function captureDealer(dealer) {
         const body = await page.evaluate(async href => {
           const r = await fetch(href, {signal: AbortSignal.timeout(25000), redirect:'error', headers:{Accept:'application/json'}});
           if (!r.ok) throw Error('Inventory HTTP ' + r.status);
-          return await r.text();
+          // DealerOn also sends large presentation widgets for each card.
+          // Only transfer listing fields and equipment through the browser connection.
+          const {Paging, DisplayCards} = await r.json();
+          const cards = DisplayCards.filter(c => c.VehicleCard).map(({VehicleCard: v}) => {
+            const fields = Object.entries(v).filter(([k,value]) =>
+              typeof value !== 'object' || k === 'Features' || k === 'VehicleHighlightsModel');
+            return {VehicleCard: Object.fromEntries(fields)};
+          });
+          return JSON.stringify({Paging:{PaginationDataModel:Paging.PaginationDataModel}, DisplayCards:cards});
         }, url);
-        return JSON.parse(body);
+        const payload = JSON.parse(body);
+        console.log(JSON.stringify({event:'inventory_page',dealer_id:dealer.dealer_id,
+          page:payload.Paging.PaginationDataModel.PageNumber, records:payload.DisplayCards.length}));
+        return payload;
       });
       result.diagnostics.mode = 'browserless-json';
       return result;
