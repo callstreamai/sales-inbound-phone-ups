@@ -399,6 +399,21 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
       return res.json({ success: false, lead_sent: false, status: 'callback_phone_unverified' });
     }
   }
+  const classicVisit = dealer.dealer_id === 'classic-buick-gmc-arlington' && req.body.classic_visit === true;
+  if (classicVisit) {
+    const slot = String(req.body.visit_slot || '').trim();
+    const match = /^(\d{4}-\d\d-\d\d) ([01]\d|2[0-3]):([0-5]\d)$/.exec(slot);
+    const date = match && new Date(match[1] + 'T12:00:00Z');
+    const minutes = match && Number(match[2])*60 + Number(match[3]);
+    const local = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==match[1] ||
+        !date.getUTCDay() || minutes<510 || minutes>=1140 || slot<=local ||
+        !b.customer_name || phoneDigits(b.customer_phone || b.from).length!==10 || !b.call_id || !b.call_id.endsWith('-visit') ||
+        req.body.visit_approved !== 'yes' || !b.vehicle_interest_text) {
+      return res.json({success:false,lead_sent:false,status:'invalid_visit'});
+    }
+    b.comments = 'SALES APPOINTMENT / TEST DRIVE | ' + slot + ' Central | ' + b.vehicle_interest_text + '\n' + (b.comments || '');
+  }
   const leadKey = b.call_id ? `${dealer.dealer_id}:${b.call_id}` : '';
   if (leadKey && sentLeads.has(leadKey)) return res.json({ ...sentLeads.get(leadKey), duplicate: true });
   const phone = b.customer_phone || b.from;
@@ -420,6 +435,7 @@ app.post('/lead/submit', requireAuth, async (req, res) => {
   let mode = 'live';
   if (LEAD_MODE !== 'live' || dealer.lead_mode === 'safe') { to = SAFE_LEAD_EMAIL; mode = 'safe'; }
   let result;
+  if (classicVisit) { to = 'alisha@alphadriveai.com'; mode = 'safe'; }
   if (!to) {
     result = { ok: false, status: mode === 'safe' ? 'safe_mode_no_test_inbox' : 'dealer_adf_email_missing', error: mode === 'safe' ? 'SAFE_LEAD_EMAIL is not set' : `No adf_email configured for ${dealer.dealer_id}` };
   } else {
