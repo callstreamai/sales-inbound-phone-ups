@@ -143,7 +143,7 @@ export function classicAdf(dealer, b, raw, cached, inventory) {
     tag('timeframe',b.timeframe),
     tag('comments',notes.join('\n')) + '</customer>',
     '<vendor>'+vendor+'</vendor>',
-    '<provider><name part="full">Alpha Drive AI</name><service>Inbound Sales AI</service></provider>',
+    '<provider><name part="full">Alpha Drive AI</name><service>Inbound Sales AI</service><sourceType>PHONE_UP</sourceType></provider>',
     '</prospect></adf>'
   ].filter(Boolean).join('\n');
 }
