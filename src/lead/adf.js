@@ -130,9 +130,13 @@ export function classicAdf(dealer, b, raw, cached, inventory) {
   if(visit){
     const prefs=[paint && 'prefers a '+paint+' exterior',budget && 'is shopping '+(raw.budget_rule==='under'?'under':'around')+' $'+budget,miles&&'wants a vehicle with up to '+miles+' miles'].filter(Boolean);
     if(prefs.length) notes.push('Customer Summary: Customer '+prefs.join(' and ')+'.');
+    const specials=raw.promo_interest==='yes', stockQuestion=raw.inventory_interest==='yes';
+    if(specials||stockQuestion) notes.push('Customer asked about '+[specials&&'current specials and promotions',stockQuestion&&'available inventory'].filter(Boolean).join(' and ')+'.');
+    if(plain(raw.inventory_examples)) notes.push('Inventory examples (no selection made): '+plain(raw.inventory_examples));
     if(plain(raw.extra_note)) notes.push('In the customer’s words: “'+plain(raw.extra_note)+'”');
     if(raw.check_before==='yes') notes.push('Sales Follow-Up: Customer requested an availability check before the trip. Confirm matching options with the customer before the visit.');
-    else if(prefs.length) notes.push('Sales Follow-Up: Prepare matching options for the visit.');
+    if(specials) notes.push('Sales Follow-Up: Review applicable incentives and available options with the customer.');
+    else if(raw.check_before!=='yes'&&prefs.length) notes.push('Sales Follow-Up: Prepare matching options for the visit.');
     if(usable)notes.push('Email: Provided by phone, unverified.');
   }
   if (b.caller_stock && !cached) notes.push('Caller-provided stock (unverified): ' + b.caller_stock);
