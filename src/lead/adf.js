@@ -121,6 +121,20 @@ export function classicAdf(dealer, b, raw, cached, inventory) {
     }
   } else if (b.comments) notes.push(b.comments);
   if (vehicle && (visit || !b.comments?.includes(vehicle))) notes.push('Vehicle: ' + vehicle);
+  // Preferences reflect caller requests only. Never interpret a budget as a listing price.
+  const plain = x => String(x||'').replace(/[\r\n]+/g,' ').replace(/\{\{.*?\}\}/g,'').trim().slice(0,150);
+  const amount = x => /^\d{1,7}$/.test(x) && +x>0 ? Number(x).toLocaleString('en-US') : '';
+  const budget=amount(raw.budget_cap), miles=amount(raw.miles_cap), paint=plain(raw.paint_choice);
+  const email=plain(raw.visit_email);
+  const usable=visit && email.length<=120 && !email.includes('..') && /^[a-z0-9][a-z0-9._+-]*[a-z0-9]@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,24}$/i.test(email);
+  if(visit){
+    const prefs=[paint && 'prefers a '+paint+' exterior',budget && 'is shopping '+(raw.budget_rule==='under'?'under':'around')+' $'+budget,miles&&'wants a vehicle with up to '+miles+' miles'].filter(Boolean);
+    if(prefs.length) notes.push('Customer Summary: Customer '+prefs.join(' and ')+'.');
+    if(plain(raw.extra_note)) notes.push('In the customer’s words: “'+plain(raw.extra_note)+'”');
+    if(raw.check_before==='yes') notes.push('Sales Follow-Up: Customer requested an availability check before the trip. Confirm matching options with the customer before the visit.');
+    else if(prefs.length) notes.push('Sales Follow-Up: Prepare matching options for the visit.');
+    if(usable)notes.push('Email: Provided by phone, unverified.');
+  }
   if (b.caller_stock && !cached) notes.push('Caller-provided stock (unverified): ' + b.caller_stock);
   if (b.caller_price_quoted) notes.push('Caller-quoted price: ' + b.caller_price_quoted);
   if (current) notes.push('Current Vehicle: ' + current);
@@ -139,7 +153,7 @@ export function classicAdf(dealer, b, raw, cached, inventory) {
     tag('requestdate',adfDate()),classicVehicle(v,'buy'),
     trade && (car.model || current) ? classicVehicle(car,'trade-in') : '',
     '<customer><contact>' + tag('name',name.first,'part="first"') + tag('name',name.last,'part="last"') +
-    tag('phone',digits(b.customer_phone || b.from),'type="voice" preferredcontact="1"') + '</contact>',
+    (usable?tag('email',email):'') + tag('phone',digits(b.customer_phone || b.from),'type="voice" preferredcontact="1"') + '</contact>',
     tag('timeframe',b.timeframe),
     tag('comments',notes.join('\n')) + '</customer>',
     '<vendor>'+vendor+'</vendor>',
