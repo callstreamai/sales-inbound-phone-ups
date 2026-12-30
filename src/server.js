@@ -22,7 +22,7 @@ const classicId = 'classic-buick-gmc-arlington';
 const classicRecipient = process.env.CLASSIC_BDC_ADF_TO?.trim();
 function leadMode(dealer, body) {
   if (dealer.dealer_id === classicId) {
-    const enabled = classicRecipient === 'leads@classicarlingtonbg.com';
+    const enabled = ['leads@classicarlingtonbg.com', 'vince@alphadriveai.com'].includes(classicRecipient);
     const inbound = body?.bdc_direction === 'inbound' && phoneDigits(body.bdc_line) === '4109704135';
     return enabled && (!body || inbound) ? 'live' : 'safe';
   }
