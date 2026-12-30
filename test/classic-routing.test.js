@@ -16,7 +16,7 @@ test('only verified Classic BDC inbound, all three ADF types',async()=>{
  for(const extra of [visit,{call_id:'mock-message',comments:'call me'},{call_id:'mock-handoff',comments:'SALES HANDOFF'}]){
  const body={...b,...extra};assert.equal((await post(body)).status,'sent');assert.equal((await post(body)).duplicate,true);
  assert.deepEqual(mail.at(-1).to,[process.env.CLASSIC_BDC_ADF_TO]);assert.equal(mail.at(-1).bcc,undefined);assert.match(mail.at(-1).text,/<adf>/);assert.doesNotMatch(mail.at(-1).subject,/TEST/)}
- assert.equal(mail.length,3);assert.match(mail[0].text,/SALES APPOINTMENT.*14:00 Central/);
+ assert.equal(mail.length,3);assert.match(mail[0].text,/SALES APPOINTMENT [\s\S]*April 1, 2030 at 2:00 PM Central/);
  for(const x of [{dealer_id:'balise-toyota-warwick'},{bdc_line:''},{bdc_direction:'outbound'},{bdc_line:'{{to}}'},{bdc_direction:'{{direction}}'}]){
  assert.equal((await post({...b,...x,call_id:'safe-'+mail.length})).status,'sent_test_inbox');assert.deepEqual(mail.at(-1).to,['test@example.com'])}
  }finally{globalThis.fetch=original;server.close()}
